@@ -128,7 +128,7 @@ class MainActivity : Activity() {
             setHintTextColor(muted)
             setTextColor(Color.WHITE)
             textSize = 14f
-            singleLine = true
+            setSingleLine(true)
             setPadding(dp(16), dp(12), dp(16), dp(12))
             setBackgroundColor(panel)
             layoutParams = LinearLayout.LayoutParams(
