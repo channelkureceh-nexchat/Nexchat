@@ -45,6 +45,7 @@ class MainActivity : Activity() {
     private val bluetoothUuid = UUID.fromString("8d6f4b20-6c2a-4a7d-9f31-2e5c8a0b7d11")
     private var nearbyStatus: TextView? = null
     private var nearbyMessages: LinearLayout? = null
+    private var pendingServerStart = false
 
     private fun dp(v:Int) = (v * resources.displayMetrics.density).toInt()
     private fun label(s:String, size:Float=16f, color:Int=Color.WHITE, bold:Boolean=false) =
@@ -203,8 +204,13 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode:Int, permissions:Array<out String>, grantResults:IntArray) {
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
         if(requestCode==4102) {
-            if(grantResults.isNotEmpty() && grantResults.all { it==PackageManager.PERMISSION_GRANTED }) startNearbyScan()
-            else Toast.makeText(this,"Izin Bluetooth/lokasi diperlukan untuk mencari perangkat sekitar",Toast.LENGTH_LONG).show()
+            if(grantResults.isNotEmpty() && grantResults.all { it==PackageManager.PERMISSION_GRANTED }) {
+                if(pendingServerStart) { pendingServerStart=false; startBluetoothServer() }
+                else startNearbyScan()
+            } else {
+                pendingServerStart=false
+                Toast.makeText(this,"Izin Bluetooth diperlukan untuk fitur ini",Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -278,10 +284,29 @@ class MainActivity : Activity() {
 
     @Suppress("MissingPermission")
     private fun startBluetoothServer() {
-        if(Build.VERSION.SDK_INT>=31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED) { requestNearbyPermissionsAndScan(); return }
+        if(Build.VERSION.SDK_INT>=31) {
+            val needed=arrayOf(Manifest.permission.BLUETOOTH_CONNECT,Manifest.permission.BLUETOOTH_ADVERTISE)
+            val missing=needed.filter { checkSelfPermission(it)!=PackageManager.PERMISSION_GRANTED }
+            if(missing.isNotEmpty()) {
+                pendingServerStart=true
+                requestPermissions(missing.toTypedArray(),4102)
+                return
+            }
+        }
         Thread {
             try {
                 val adapter=BluetoothAdapter.getDefaultAdapter() ?: throw IllegalStateException("Bluetooth tidak tersedia")
+                if(!adapter.isEnabled) {
+                    runOnUiThread {
+                        nearbyStatus?.text="Aktifkan Bluetooth, lalu tekan tombol tunggu koneksi lagi."
+                        startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                    }
+                    return@Thread
+                }
+                runOnUiThread {
+                    nearbyStatus?.text="Meminta izin agar HP ini terlihat oleh teman…"
+                    startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION,300))
+                }
                 serverSocket=adapter.listenUsingRfcommWithServiceRecord("Nexchat",bluetoothUuid)
                 runOnUiThread { nearbyStatus?.text="Menunggu koneksi dari teman…" }
                 val accepted=serverSocket!!.accept()
