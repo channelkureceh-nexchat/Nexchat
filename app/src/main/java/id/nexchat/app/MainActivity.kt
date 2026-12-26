@@ -637,7 +637,7 @@ class MainActivity : Activity() {
         composer.addView(Button(this).apply { text="Kirim"; isAllCaps=false; setOnClickListener {
             val msg=input.text.toString().trim()
             if(msg.isNotEmpty()) {
-                if(connectedPeerId!=contact.second || chatSocket?.isConnected!=true) {
+                if(connectedPeerId!=contact.second) {
                     Toast.makeText(this@MainActivity,"Hubungkan dulu ke perangkat kontak ini melalui menu Perangkat.",Toast.LENGTH_LONG).show()
                 } else {
                     sendBluetoothMessage(msg)
