@@ -183,11 +183,11 @@ class MainActivity : Activity() {
 
     private fun nav(r:LinearLayout, selected:String) {
         val bar=LinearLayout(this).apply { gravity=Gravity.CENTER; setPadding(dp(6),dp(10),dp(6),dp(10)); setBackgroundColor(panel) }
-        listOf("Beranda","Kontak","Perangkat","Setelan").forEach { item ->
+        listOf("Beranda","Chat","Kontak","Perangkat","Setelan").forEach { item ->
             bar.addView(label(item,11f,if(item==selected) accent else muted,item==selected).apply {
                 gravity=Gravity.CENTER; setPadding(dp(4),dp(8),dp(4),dp(8))
                 layoutParams=LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f)
-                setOnClickListener { when(item) { "Beranda" -> showHome(); "Kontak" -> showContacts(); "Perangkat" -> showDevice(); else -> Toast.makeText(this@MainActivity,"Setelan akan hadir pada tahap berikutnya",Toast.LENGTH_SHORT).show() } }
+                setOnClickListener { when(item) { "Beranda" -> showHome(); "Chat" -> showChats(); "Kontak" -> showContacts(); "Perangkat" -> showDevice(); else -> Toast.makeText(this@MainActivity,"Setelan akan hadir pada tahap berikutnya",Toast.LENGTH_SHORT).show() } }
             })
         }
         r.addView(bar)
@@ -428,6 +428,7 @@ class MainActivity : Activity() {
                 if(!identity.startsWith("NXID:") || !peerId.matches(Regex("^NX-[0-9A-F]{12}$"))) throw IllegalStateException("Identitas Nexchat teman tidak valid")
                 connectedPeerId=peerId
                 runOnUiThread { nearbyStatus?.text="Terhubung dengan ID $peerId" }
+                runOnUiThread { suggestSaveContact(peerId,socket.remoteDevice.name) }
                 while(socket.isConnected) {
                     val line=reader.readLine() ?: break
                     appendToInbox(peerId,"Teman: "+line)
@@ -500,6 +501,59 @@ class MainActivity : Activity() {
         r.addView(area,LinearLayout.LayoutParams(-1,0,1f))
         nav(r,"Perangkat")
         setContentView(r)
+    }
+
+    private fun showChats() {
+        val r=root()
+        r.addView(header("Chat"))
+        r.addView(label("Semua percakapan Nexchat",14f,muted).apply { setPadding(dp(20),0,dp(20),dp(12)) })
+        val scroll=ScrollView(this)
+        val list=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),0,dp(20),dp(20)) }
+        val peerIds=(chats.keys + contacts.map { it.second }).distinct()
+        if(peerIds.isEmpty()) {
+            list.addView(label("Belum ada percakapan. Hubungkan perangkat teman untuk mulai mengobrol.",14f,muted).apply { gravity=Gravity.CENTER; setPadding(dp(12),dp(36),dp(12),dp(12)) })
+        } else peerIds.forEach { peerId ->
+            val contact=contacts.firstOrNull { it.second==peerId }
+            val history=chats[peerId].orEmpty()
+            val item=LinearLayout(this).apply {
+                orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(14),dp(16),dp(14))
+                setBackgroundColor(panel); layoutParams=LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) }
+                setOnClickListener {
+                    if(contact!=null) openChat(contact)
+                    else Toast.makeText(this@MainActivity,"Simpan kontak ini dulu dari menu Kontak.",Toast.LENGTH_LONG).show()
+                }
+            }
+            item.addView(label(contact?.first ?: peerId,16f,Color.WHITE,true))
+            item.addView(label(history.lastOrNull() ?: "Belum ada pesan",13f,muted))
+            list.addView(item)
+        }
+        scroll.addView(list)
+        r.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        nav(r,"Chat")
+        setContentView(r)
+    }
+
+    private fun suggestSaveContact(peerId:String, deviceName:String?) {
+        if(contacts.any { it.second==peerId }) return
+        val nameInput=EditText(this).apply {
+            hint="Nama teman"
+            setSingleLine(true)
+            setText(deviceName?.takeIf { it.isNotBlank() && it!="Perangkat Nexchat" } ?: "")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Simpan kontak?")
+            .setMessage("Kamu berhasil terhubung dengan $peerId. Simpan sebagai kontak agar mudah ditemukan lagi.")
+            .setView(nameInput)
+            .setNegativeButton("Nanti",null)
+            .setPositiveButton("Simpan") { _,_ ->
+                val name=nameInput.text.toString().trim().ifBlank { peerId }
+                if(contacts.none { it.second==peerId }) {
+                    contacts.add(Pair(name,peerId))
+                    saveData()
+                    Toast.makeText(this,"Kontak $name berhasil disimpan",Toast.LENGTH_SHORT).show()
+                }
+            }
+            .show()
     }
 
     private fun showContacts() {
