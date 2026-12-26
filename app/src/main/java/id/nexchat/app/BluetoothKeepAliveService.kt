@@ -238,6 +238,7 @@ class BluetoothKeepAliveService : Service() {
             rememberPeerAddress(id, connection.remoteDevice.address)
             broadcast(EVENT_CONNECTED, id)
             flushPendingMessages(id, output)
+            sendReadReceipts(id)
             while (connection.isConnected) {
                 val line = reader.readLine() ?: break
                 try {
@@ -296,7 +297,11 @@ class BluetoothKeepAliveService : Service() {
             val list = root.optJSONArray(id) ?: JSONArray()
             list.put(JSONObject().put("id", messageId).put("text", clean))
             root.put(id, list)
-            prefs.edit().putString("pending_messages", root.toString()).commit()
+            val sentRoot = try { JSONObject(prefs.getString("sent_message_texts", "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
+            val sent = sentRoot.optJSONObject(id) ?: JSONObject()
+            sent.put(messageId, clean)
+            sentRoot.put(id, sent)
+            prefs.edit().putString("pending_messages", root.toString()).putString("sent_message_texts", sentRoot.toString()).commit()
         }
         // Save the outgoing bubble locally immediately, including when the UI is closed.
         storeMessage(id, "Menunggu koneksi: " + clean)
@@ -356,7 +361,7 @@ class BluetoothKeepAliveService : Service() {
                 val history = chatRoot.optJSONArray(peer) ?: JSONArray()
                 for (i in history.length() - 1 downTo 0) {
                     if (history.optString(i) == "Menunggu koneksi: " + found) {
-                        history.put(i, "Saya: " + found)
+                        history.put(i, "Saya: " + found + "  ✓✓")
                         break
                     }
                 }
@@ -367,8 +372,12 @@ class BluetoothKeepAliveService : Service() {
         }
     }
 
-    private fun showMessageNotification(id: String, message: String) {
-        val contacts = try { JSONArray(getSharedPreferences("nexchat_local", MODE_PRIVATE).getString("contacts", "[]")) } catch (_: Exception) { JSONArray() }
+    private fun showMessageNotification(id: String, message: String, silent: Boolean = false) {
+        val prefs = getSharedPreferences("nexchat_local", MODE_PRIVATE)
+        val history = try { JSONObject(prefs.getString("chats", "{}") ?: "{}").optJSONArray(id) ?: JSONArray() } catch (_: Exception) { JSONArray() }
+        val recent = (maxOf(0, history.length() - 6) until history.length()).map { history.optString(it) }
+        val latest = recent.lastOrNull() ?: message
+        val contacts = try { JSONArray(prefs.getString("contacts", "[]")) } catch (_: Exception) { JSONArray() }
         var name = id
         for (i in 0 until contacts.length()) {
             val item = contacts.optJSONObject(i) ?: continue
@@ -381,10 +390,48 @@ class BluetoothKeepAliveService : Service() {
             .addRemoteInput(remoteInput).setAllowGeneratedReplies(true).build()
         val openIntent = Intent(this, MainActivity::class.java).putExtra("open_chat_id", id).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val openPending = PendingIntent.getActivity(this, id.hashCode(), openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val style = Notification.InboxStyle().setBigContentTitle(name).setSummaryText("Percakapan Nexchat")
+        recent.forEach { style.addLine(it) }
         val notification = Notification.Builder(this, messageChannelId)
-            .setSmallIcon(android.R.drawable.sym_action_chat).setContentTitle(name).setContentText(message)
-            .setContentIntent(openPending).setAutoCancel(true).addAction(replyAction).build()
+            .setSmallIcon(android.R.drawable.sym_action_chat)
+            .setContentTitle(name).setContentText(latest).setStyle(style)
+            .setContentIntent(openPending).setAutoCancel(false)
+            .setOnlyAlertOnce(true).setSilent(silent).addAction(replyAction).build()
         getSystemService(NotificationManager::class.java).notify(id.hashCode(), notification)
+    }
+
+    private fun sendReadReceipts(peer: String) {
+        val output = writer ?: return
+        if (socket?.isConnected != true || peerId != peer) return
+        try {
+            val prefs = getSharedPreferences("nexchat_local", MODE_PRIVATE)
+            val ids = JSONObject(prefs.getString("received_message_ids", "{}") ?: "{}").optJSONArray(peer) ?: JSONArray()
+            output.println(JSONObject().put("type", "READ").put("ids", ids).toString())
+        } catch (_: Exception) {}
+    }
+
+    private fun markOutgoingMessagesRead(peer: String, ids: JSONArray) {
+        try {
+            val prefs = getSharedPreferences("nexchat_local", MODE_PRIVATE)
+            val sentRoot = JSONObject(prefs.getString("sent_message_texts", "{}") ?: "{}")
+            val sent = sentRoot.optJSONObject(peer) ?: return
+            val chatRoot = JSONObject(prefs.getString("chats", "{}") ?: "{}")
+            val history = chatRoot.optJSONArray(peer) ?: return
+            for (n in 0 until ids.length()) {
+                val messageId = ids.optString(n)
+                val text = sent.optString(messageId)
+                if (text.isBlank()) continue
+                for (i in history.length() - 1 downTo 0) {
+                    if (history.optString(i) == "Saya: " + text + "  ✓✓") {
+                        history.put(i, "Saya: " + text + "  ✓✓ biru")
+                        break
+                    }
+                }
+            }
+            chatRoot.put(peer, history)
+            prefs.edit().putString("chats", chatRoot.toString()).apply()
+            broadcast(EVENT_SENT, "read", peer)
+        } catch (_: Exception) {}
     }
 
     private fun storeMessage(id: String, message: String) {
@@ -439,6 +486,7 @@ class BluetoothKeepAliveService : Service() {
         const val ACTION_SEND = "id.nexchat.app.SEND"
         const val ACTION_STATUS = "id.nexchat.app.STATUS"
         const val ACTION_REPLY = "id.nexchat.app.REPLY"
+        const val ACTION_MARK_READ = "id.nexchat.app.MARK_READ"
         const val ACTION_STOP = "id.nexchat.app.STOP"
         const val ACTION_EVENT = "id.nexchat.app.EVENT"
         const val EXTRA_ADDRESS = "address"
