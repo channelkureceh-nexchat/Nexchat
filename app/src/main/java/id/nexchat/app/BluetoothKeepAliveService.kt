@@ -71,6 +71,10 @@ class BluetoothKeepAliveService : Service() {
                 val address = intent.getStringExtra(EXTRA_ADDRESS)
                 if (!address.isNullOrBlank()) connect(address)
             }
+            ACTION_STATUS -> {
+                val currentPeer = peerId
+                if (socket?.isConnected == true && currentPeer != null) broadcast(EVENT_CONNECTED, currentPeer)
+            }
             ACTION_SEND -> send(intent.getStringExtra(EXTRA_TEXT).orEmpty())
             ACTION_REPLY -> {
                 val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY_REPLY)?.toString()
@@ -320,6 +324,7 @@ class BluetoothKeepAliveService : Service() {
         const val ACTION_SERVER = "id.nexchat.app.SERVER"
         const val ACTION_CONNECT = "id.nexchat.app.CONNECT"
         const val ACTION_SEND = "id.nexchat.app.SEND"
+        const val ACTION_STATUS = "id.nexchat.app.STATUS"
         const val ACTION_REPLY = "id.nexchat.app.REPLY"
         const val ACTION_STOP = "id.nexchat.app.STOP"
         const val ACTION_EVENT = "id.nexchat.app.EVENT"
