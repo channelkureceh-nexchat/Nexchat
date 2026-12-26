@@ -61,9 +61,9 @@ class MainActivity : Activity() {
             val peer = intent.getStringExtra(BluetoothKeepAliveService.EXTRA_PEER)
             when(event) {
                 BluetoothKeepAliveService.EVENT_CONNECTED -> { connectedPeerId=value; nearbyStatus?.text="Terhubung dengan ID $value"; suggestSaveContact(value,null) }
-                BluetoothKeepAliveService.EVENT_MESSAGE -> if(peer!=null) appendToInbox(peer,"Teman: "+value)
-                BluetoothKeepAliveService.EVENT_QUEUED -> if(peer!=null) appendToInbox(peer,"Menunggu koneksi: "+value)
-                BluetoothKeepAliveService.EVENT_SENT -> if(peer!=null) markPendingMessageSent(peer,value)
+                BluetoothKeepAliveService.EVENT_MESSAGE,
+                BluetoothKeepAliveService.EVENT_QUEUED,
+                BluetoothKeepAliveService.EVENT_SENT -> if(peer!=null) refreshChatFromStorage(peer)
                 BluetoothKeepAliveService.EVENT_DISCONNECTED -> { connectedPeerId=null; nearbyStatus?.text="Koneksi terputus" }
                 BluetoothKeepAliveService.EVENT_ERROR -> { nearbyStatus?.text=value; Toast.makeText(this@MainActivity,value,Toast.LENGTH_LONG).show() }
             }
@@ -421,6 +421,30 @@ class MainActivity : Activity() {
     private fun connectBluetoothDevice(device:BluetoothDevice) {
         startConnectionKeepAliveService(BluetoothKeepAliveService.ACTION_CONNECT, device.address)
         nearbyStatus?.text="Menghubungkan ke perangkat Bluetooth…"
+    }
+
+    private fun refreshChatFromStorage(peerId:String) {
+        try {
+            val prefs=getSharedPreferences("nexchat_local",MODE_PRIVATE)
+            val root=JSONObject(prefs.getString("chats","{}") ?: "{}")
+            val stored=root.optJSONArray(peerId) ?: JSONArray()
+            val history=mutableListOf<String>()
+            for(i in 0 until stored.length()) history.add(stored.optString(i))
+            chats[peerId]=history
+            runOnUiThread {
+                if(activeChatId==peerId) {
+                    activeChatMessages?.removeAllViews()
+                    if(history.isEmpty()) {
+                        activeChatMessages?.addView(label("Belum ada pesan.",14f,muted))
+                    } else history.forEach { item ->
+                        activeChatMessages?.addView(label(item,14f,Color.WHITE).apply {
+                            setPadding(dp(14),dp(10),dp(14),dp(10)); setBackgroundColor(panel)
+                            layoutParams=LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(8) }
+                        })
+                    }
+                }
+            }
+        } catch (_:Exception) {}
     }
 
     private fun appendToInbox(peerId:String, message:String) {
