@@ -61,7 +61,10 @@ class MainActivity : Activity() {
             val peer = intent.getStringExtra(BluetoothKeepAliveService.EXTRA_PEER)
             when(event) {
                 BluetoothKeepAliveService.EVENT_CONNECTED -> { connectedPeerId=value; nearbyStatus?.text="Terhubung dengan ID $value"; suggestSaveContact(value,null) }
-                BluetoothKeepAliveService.EVENT_MESSAGE,
+                BluetoothKeepAliveService.EVENT_MESSAGE -> if(peer!=null) {
+                    refreshChatFromStorage(peer)
+                    if(activeChatId==peer) startConnectionKeepAliveService(BluetoothKeepAliveService.ACTION_MARK_READ, peerId=peer)
+                }
                 BluetoothKeepAliveService.EVENT_QUEUED,
                 BluetoothKeepAliveService.EVENT_SENT -> if(peer!=null) refreshChatFromStorage(peer)
                 BluetoothKeepAliveService.EVENT_DISCONNECTED -> { connectedPeerId=null; nearbyStatus?.text="Koneksi terputus" }
@@ -677,6 +680,7 @@ class MainActivity : Activity() {
         inChat=true
         val r=root()
         activeChatId=contact.second
+        startConnectionKeepAliveService(BluetoothKeepAliveService.ACTION_MARK_READ, peerId=contact.second)
         r.addView(header(contact.first,true))
         r.addView(label("ID: "+contact.second+"  •  Kotak masuk Nexchat",12f,muted).apply { setPadding(dp(20),0,dp(20),dp(10)) })
         val scroll=ScrollView(this)
