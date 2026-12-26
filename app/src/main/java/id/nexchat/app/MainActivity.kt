@@ -279,6 +279,10 @@ class MainActivity : Activity() {
                 startActivity(Intent.createChooser(send,"Bagikan ID Nexchat"))
             }
         })
+        area.addView(Button(this).apply {
+            text="Cari perangkat sekitar"; isAllCaps=false
+            setOnClickListener { showNearbyDevices() }
+        })
         r.addView(area,LinearLayout.LayoutParams(-1,0,1f))
         nav(r,"Perangkat")
         setContentView(r)
@@ -380,6 +384,11 @@ class MainActivity : Activity() {
         } })
         r.addView(composer)
         setContentView(r)
+    }
+
+    override fun onDestroy() {
+        stopNearbyScan()
+        super.onDestroy()
     }
 
     override fun onBackPressed() {
