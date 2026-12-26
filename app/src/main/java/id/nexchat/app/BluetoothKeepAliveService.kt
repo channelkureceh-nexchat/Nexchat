@@ -295,6 +295,8 @@ class BluetoothKeepAliveService : Service() {
             root.put(id, list)
             prefs.edit().putString("pending_messages", root.toString()).commit()
         }
+        // Save the outgoing bubble locally immediately, including when the UI is closed.
+        storeMessage(id, "Menunggu koneksi: " + clean)
         broadcast(EVENT_QUEUED, clean, id)
         if (socket?.isConnected == true && peerId == id && writer != null) {
             try { flushPendingMessages(id, writer!!) } catch (_: Exception) { closeSocket() }
@@ -347,6 +349,16 @@ class BluetoothKeepAliveService : Service() {
             if (found != null) {
                 if (remaining.length() == 0) root.remove(peer) else root.put(peer, remaining)
                 prefs.edit().putString("pending_messages", root.toString()).commit()
+                val chatRoot = try { JSONObject(prefs.getString("chats", "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
+                val history = chatRoot.optJSONArray(peer) ?: JSONArray()
+                for (i in history.length() - 1 downTo 0) {
+                    if (history.optString(i) == "Menunggu koneksi: " + found) {
+                        history.put(i, "Saya: " + found)
+                        break
+                    }
+                }
+                chatRoot.put(peer, history)
+                prefs.edit().putString("chats", chatRoot.toString()).commit()
             }
             return found
         }
