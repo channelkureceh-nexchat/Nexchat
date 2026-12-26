@@ -33,6 +33,7 @@ class BluetoothKeepAliveService : Service() {
     @Volatile private var reconnectRunning = false
     private var bluetoothStateReceiver: BroadcastReceiver? = null
     private val uuid = UUID.fromString("8d6f4b20-6c2a-4a7d-9f31-2e5c8a0b7d11")
+    private val queueLock = Any()
 
     override fun onCreate() {
         super.onCreate()
@@ -75,10 +76,10 @@ class BluetoothKeepAliveService : Service() {
                 val currentPeer = peerId
                 if (socket?.isConnected == true && currentPeer != null) broadcast(EVENT_CONNECTED, currentPeer)
             }
-            ACTION_SEND -> send(intent.getStringExtra(EXTRA_TEXT).orEmpty())
+            ACTION_SEND -> send(intent.getStringExtra(EXTRA_PEER) ?: peerId, intent.getStringExtra(EXTRA_TEXT).orEmpty())
             ACTION_REPLY -> {
                 val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY_REPLY)?.toString()
-                if (!text.isNullOrBlank()) send(text)
+                if (!text.isNullOrBlank()) send(intent.getStringExtra(EXTRA_PEER) ?: peerId, text)
             }
             ACTION_STOP -> {
                 serverRunning = false
@@ -228,11 +229,44 @@ class BluetoothKeepAliveService : Service() {
             connectedId = id
             rememberPeerAddress(id, connection.remoteDevice.address)
             broadcast(EVENT_CONNECTED, id)
+            flushPendingMessages(id, output)
             while (connection.isConnected) {
                 val line = reader.readLine() ?: break
-                storeMessage(id, "Teman: " + line)
-                showMessageNotification(id, line)
-                broadcast(EVENT_MESSAGE, line, id)
+                try {
+                    val packet = JSONObject(line)
+                    when (packet.optString("type")) {
+                        "MSG" -> {
+                            val messageId = packet.optString("id")
+                            val message = packet.optString("text")
+                            if (messageId.isNotBlank() && message.isNotBlank()) {
+                                val firstDelivery = rememberIncomingMessage(id, messageId)
+                                if (firstDelivery) {
+                                    storeMessage(id, "Teman: " + message)
+                                    showMessageNotification(id, message)
+                                    broadcast(EVENT_MESSAGE, message, id)
+                                }
+                                output.println(JSONObject().put("type", "ACK").put("id", messageId).toString())
+                            }
+                        }
+                        "ACK" -> {
+                            val messageId = packet.optString("id")
+                            val deliveredText = acknowledgeOutgoingMessage(id, messageId)
+                            if (deliveredText != null) {
+                                storeMessage(id, "Saya: " + deliveredText)
+                                broadcast(EVENT_SENT, deliveredText, id)
+                            }
+                        }
+                        else -> {
+                            storeMessage(id, "Teman: " + line)
+                            showMessageNotification(id, line)
+                            broadcast(EVENT_MESSAGE, line, id)
+                        }
+                    }
+                } catch (_: Exception) {
+                    storeMessage(id, "Teman: " + line)
+                    showMessageNotification(id, line)
+                    broadcast(EVENT_MESSAGE, line, id)
+                }
             }
         } finally {
             closeSocket(connection)
@@ -240,17 +274,77 @@ class BluetoothKeepAliveService : Service() {
         }
     }
 
-    private fun send(text: String) {
-        Thread {
-            try {
-                val id = peerId ?: error("Belum terhubung")
-                val clean = text.replace("\n", " ").trim()
-                if (clean.isEmpty()) return@Thread
-                writer?.println(clean) ?: error("Koneksi tidak tersedia")
-                storeMessage(id, "Saya: " + clean)
-                broadcast(EVENT_SENT, clean, id)
-            } catch (e: Exception) { broadcast(EVENT_ERROR, e.message ?: "Pesan gagal dikirim") }
-        }.start()
+    private fun send(targetPeerId: String?, text: String) {
+        val id = targetPeerId?.takeIf { it.matches(Regex("^NX-[0-9A-F]{12}$")) }
+        val clean = text.replace("\\n", " ").trim()
+        if (id == null || clean.isEmpty()) {
+            broadcast(EVENT_ERROR, "Kontak tujuan atau isi pesan tidak valid")
+            return
+        }
+        val messageId = UUID.randomUUID().toString()
+        synchronized(queueLock) {
+            val prefs = getSharedPreferences("nexchat_local", MODE_PRIVATE)
+            val root = try { JSONObject(prefs.getString("pending_messages", "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
+            val list = root.optJSONArray(id) ?: JSONArray()
+            list.put(JSONObject().put("id", messageId).put("text", clean))
+            root.put(id, list)
+            prefs.edit().putString("pending_messages", root.toString()).commit()
+        }
+        broadcast(EVENT_QUEUED, clean, id)
+        if (socket?.isConnected == true && peerId == id && writer != null) {
+            try { flushPendingMessages(id, writer!!) } catch (_: Exception) { closeSocket() }
+        }
+    }
+
+    private fun flushPendingMessages(targetPeerId: String, output: PrintWriter) {
+        synchronized(queueLock) {
+            val prefs = getSharedPreferences("nexchat_local", MODE_PRIVATE)
+            val root = try { JSONObject(prefs.getString("pending_messages", "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
+            val list = root.optJSONArray(targetPeerId) ?: return
+            for (index in 0 until list.length()) {
+                val item = list.optJSONObject(index) ?: continue
+                val packet = JSONObject()
+                    .put("type", "MSG")
+                    .put("id", item.optString("id"))
+                    .put("text", item.optString("text"))
+                output.println(packet.toString())
+                if (output.checkError()) throw IllegalStateException("Pengiriman tertunda gagal; akan dicoba lagi saat tersambung")
+            }
+        }
+    }
+
+    private fun rememberIncomingMessage(peer: String, messageId: String): Boolean {
+        synchronized(queueLock) {
+            val prefs = getSharedPreferences("nexchat_local", MODE_PRIVATE)
+            val root = try { JSONObject(prefs.getString("received_message_ids", "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
+            val ids = root.optJSONArray(peer) ?: JSONArray()
+            for (i in 0 until ids.length()) if (ids.optString(i) == messageId) return false
+            ids.put(messageId)
+            root.put(peer, ids)
+            prefs.edit().putString("received_message_ids", root.toString()).commit()
+            return true
+        }
+    }
+
+    private fun acknowledgeOutgoingMessage(peer: String, messageId: String): String? {
+        if (messageId.isBlank()) return null
+        synchronized(queueLock) {
+            val prefs = getSharedPreferences("nexchat_local", MODE_PRIVATE)
+            val root = try { JSONObject(prefs.getString("pending_messages", "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
+            val list = root.optJSONArray(peer) ?: return null
+            var found: String? = null
+            val remaining = JSONArray()
+            for (i in 0 until list.length()) {
+                val item = list.optJSONObject(i) ?: continue
+                if (item.optString("id") == messageId) found = item.optString("text")
+                else remaining.put(item)
+            }
+            if (found != null) {
+                if (remaining.length() == 0) root.remove(peer) else root.put(peer, remaining)
+                prefs.edit().putString("pending_messages", root.toString()).commit()
+            }
+            return found
+        }
     }
 
     private fun showMessageNotification(id: String, message: String) {
@@ -336,6 +430,7 @@ class BluetoothKeepAliveService : Service() {
         const val EVENT_CONNECTED = "connected"
         const val EVENT_MESSAGE = "message"
         const val EVENT_SENT = "sent"
+        const val EVENT_QUEUED = "queued"
         const val EVENT_DISCONNECTED = "disconnected"
         const val EVENT_ERROR = "error"
     }
