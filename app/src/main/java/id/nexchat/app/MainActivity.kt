@@ -217,6 +217,19 @@ class MainActivity : Activity() {
         return id
     }
 
+    private fun startConnectionKeepAliveService() {
+        val serviceIntent=Intent(this,BluetoothKeepAliveService::class.java)
+        try {
+            if(Build.VERSION.SDK_INT>=26) startForegroundService(serviceIntent) else startService(serviceIntent)
+        } catch(e:Exception) {
+            Toast.makeText(this,"Layanan koneksi latar belakang gagal dimulai: ${e.message}",Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun stopConnectionKeepAliveService() {
+        try { stopService(Intent(this,BluetoothKeepAliveService::class.java)) } catch (_:Exception) {}
+    }
+
     private fun showNearbyDevices() {
         val r=root()
         r.addView(header("Perangkat sekitar",true))
@@ -310,8 +323,20 @@ class MainActivity : Activity() {
                 return
             }
             list?.removeAllViews()
-            list?.addView(label("Sedang mencari perangkat Bluetooth…",14f,accent))
+            list?.addView(label("Perangkat yang pernah dipasangkan",13f,accent,true).apply { setPadding(0,dp(8),0,dp(6)) })
             val found=mutableSetOf<String>()
+            try {
+                adapter.bondedDevices.forEach { paired ->
+                    val address=paired.address ?: return@forEach
+                    found.add(address)
+                    val pairedName=try { paired.name ?: "Perangkat tersimpan Bluetooth" } catch (_:SecurityException) { "Perangkat Bluetooth" }
+                    list?.addView(label("$pairedName\\n$address\\nKetuk untuk terhubung",14f,Color.WHITE).apply {
+                        setPadding(dp(12),dp(12),dp(12),dp(12)); setBackgroundColor(panel)
+                        setOnClickListener { connectBluetoothDevice(paired) }
+                    })
+                }
+            } catch (_:SecurityException) {}
+            list?.addView(label("Mencari perangkat baru… Pastikan HP teman membuka mode tunggu koneksi dan mengizinkan perangkat terlihat.",13f,muted).apply { setPadding(0,dp(12),0,dp(8)) })
             val receiver=object:BroadcastReceiver() {
                 override fun onReceive(context:Context?, intent:Intent?) {
                     when(intent?.action) {
@@ -364,6 +389,7 @@ class MainActivity : Activity() {
                 return
             }
         }
+        startConnectionKeepAliveService()
         Thread {
             try {
                 val adapter=BluetoothAdapter.getDefaultAdapter() ?: throw IllegalStateException("Bluetooth tidak tersedia")
@@ -386,12 +412,13 @@ class MainActivity : Activity() {
                 runOnUiThread { nearbyStatus?.text="Terhubung dengan " + (accepted.remoteDevice.name ?: "perangkat Nexchat") }
                 appendNearbyMessage("Koneksi Bluetooth berhasil dibuat.")
                 listenBluetoothMessages(accepted)
-            } catch(e:Exception) { runOnUiThread { nearbyStatus?.text="Koneksi gagal: " + (e.message ?: "coba lagi") } }
+            } catch(e:Exception) { stopConnectionKeepAliveService(); runOnUiThread { nearbyStatus?.text="Koneksi gagal: " + (e.message ?: "coba lagi") } }
         }.start()
     }
 
     @Suppress("MissingPermission")
     private fun connectBluetoothDevice(device:BluetoothDevice) {
+        startConnectionKeepAliveService()
         Thread {
             try {
                 nearbyAdapter?.cancelDiscovery()
@@ -402,7 +429,7 @@ class MainActivity : Activity() {
                 runOnUiThread { nearbyStatus?.text="Terhubung dengan " + (device.name ?: "perangkat Nexchat") }
                 appendNearbyMessage("Koneksi Bluetooth berhasil dibuat.")
                 listenBluetoothMessages(socket)
-            } catch(e:Exception) { runOnUiThread { nearbyStatus?.text="Gagal terhubung. Pastikan teman membuka mode tunggu koneksi." } }
+            } catch(e:Exception) { stopConnectionKeepAliveService(); runOnUiThread { nearbyStatus?.text="Gagal terhubung. Pastikan teman membuka mode tunggu koneksi." } }
         }.start()
     }
 
@@ -439,6 +466,7 @@ class MainActivity : Activity() {
                 runOnUiThread { nearbyStatus?.text="Koneksi terputus: "+(e.message ?: "koneksi berakhir") }
             }
             connectedPeerId=null
+            stopConnectionKeepAliveService()
         }.start()
     }
 
@@ -459,6 +487,7 @@ class MainActivity : Activity() {
         chatSocket=null
         try { serverSocket?.close() } catch(_:Exception) {}
         serverSocket=null
+        stopConnectionKeepAliveService()
     }
 
     private fun showDevice() {
@@ -665,7 +694,6 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         stopNearbyScan()
-        closeBluetoothConnection()
         super.onDestroy()
     }
 
