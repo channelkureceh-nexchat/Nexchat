@@ -143,6 +143,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         appInForeground=true
+        refreshAllChatsFromStorage()
         if(!serviceEventsRegistered) {
             val filter=android.content.IntentFilter(BluetoothKeepAliveService.ACTION_EVENT)
             if(Build.VERSION.SDK_INT>=33) registerReceiver(serviceEvents,filter,Context.RECEIVER_NOT_EXPORTED) else registerReceiver(serviceEvents,filter)
@@ -421,6 +422,22 @@ class MainActivity : Activity() {
     private fun connectBluetoothDevice(device:BluetoothDevice) {
         startConnectionKeepAliveService(BluetoothKeepAliveService.ACTION_CONNECT, device.address)
         nearbyStatus?.text="Menghubungkan ke perangkat Bluetooth…"
+    }
+
+    private fun refreshAllChatsFromStorage() {
+        try {
+            val root=JSONObject(getSharedPreferences("nexchat_local",MODE_PRIVATE).getString("chats","{}") ?: "{}")
+            chats.clear()
+            val keys=root.keys()
+            while(keys.hasNext()) {
+                val peer=keys.next()
+                val stored=root.optJSONArray(peer) ?: JSONArray()
+                val history=mutableListOf<String>()
+                for(i in 0 until stored.length()) history.add(stored.optString(i))
+                chats[peer]=history
+            }
+            activeChatId?.let { refreshChatFromStorage(it) }
+        } catch (_:Exception) {}
     }
 
     private fun refreshChatFromStorage(peerId:String) {
