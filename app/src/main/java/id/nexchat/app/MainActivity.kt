@@ -529,7 +529,7 @@ class MainActivity : Activity() {
             val msg=input.text.toString().trim()
             if(msg.isNotEmpty()) {
                 if(connectedPeerId!=contact.second || chatSocket?.isConnected!=true) {
-                    Toast.makeText(this,"Hubungkan dulu ke perangkat kontak ini melalui menu Perangkat.",Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@MainActivity,"Hubungkan dulu ke perangkat kontak ini melalui menu Perangkat.",Toast.LENGTH_LONG).show()
                 } else {
                     sendBluetoothMessage(msg)
                     input.text.clear()
