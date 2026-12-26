@@ -78,6 +78,7 @@ class BluetoothKeepAliveService : Service() {
             }
             ACTION_STOP -> {
                 serverRunning = false
+                reconnectRunning = false
                 try { serverSocket?.close() } catch (_: Exception) {}
                 closeSocket()
                 stopForeground(STOP_FOREGROUND_REMOVE)
