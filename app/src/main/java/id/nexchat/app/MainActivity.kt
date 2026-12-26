@@ -121,7 +121,7 @@ class MainActivity : Activity() {
         setContentView(r)
     }
 
-    private fun getDeviceId():String {
+    private fun createNexchatDeviceId():String {
         val prefs=getSharedPreferences("nexchat_local",MODE_PRIVATE)
         var id=prefs.getString("device_id",null)
         if(id.isNullOrBlank()) {
@@ -132,7 +132,7 @@ class MainActivity : Activity() {
     }
 
     private fun showDevice() {
-        val id=getDeviceId()
+        val id=createNexchatDeviceId()
         val r=root()
         r.addView(header("Perangkat saya"))
         val area=LinearLayout(this).apply {
