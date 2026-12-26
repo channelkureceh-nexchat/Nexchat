@@ -2,6 +2,9 @@ package id.nexchat.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
@@ -12,6 +15,7 @@ import android.text.Editable
 import android.text.TextWatcher
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 class MainActivity : Activity() {
     private val bg = Color.rgb(10,17,31)
@@ -97,7 +101,7 @@ class MainActivity : Activity() {
             bar.addView(label(item,11f,if(item==selected) accent else muted,item==selected).apply {
                 gravity=Gravity.CENTER; setPadding(dp(4),dp(8),dp(4),dp(8))
                 layoutParams=LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f)
-                setOnClickListener { when(item) { "Beranda" -> showHome(); "Kontak" -> showContacts(); else -> Toast.makeText(this@MainActivity,"Fitur segera hadir",Toast.LENGTH_SHORT).show() } }
+                setOnClickListener { when(item) { "Beranda" -> showHome(); "Kontak" -> showContacts(); "Perangkat" -> showDevice(); else -> Toast.makeText(this@MainActivity,"Setelan akan hadir pada tahap berikutnya",Toast.LENGTH_SHORT).show() } }
             })
         }
         r.addView(bar)
@@ -114,6 +118,54 @@ class MainActivity : Activity() {
         area.addView(Button(this).apply { text="＋  Mulai chat baru"; isAllCaps=false; setOnClickListener { showContacts() } })
         r.addView(area,LinearLayout.LayoutParams(-1,0,1f))
         nav(r,"Beranda")
+        setContentView(r)
+    }
+
+    private fun getDeviceId():String {
+        val prefs=getSharedPreferences("nexchat_local",MODE_PRIVATE)
+        var id=prefs.getString("device_id",null)
+        if(id.isNullOrBlank()) {
+            id="NX-"+UUID.randomUUID().toString().replace("-","").take(12).uppercase()
+            prefs.edit().putString("device_id",id).apply()
+        }
+        return id
+    }
+
+    private fun showDevice() {
+        val id=getDeviceId()
+        val r=root()
+        r.addView(header("Perangkat saya"))
+        val area=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            gravity=Gravity.CENTER
+            setPadding(dp(24),dp(28),dp(24),dp(24))
+        }
+        area.addView(label("IDENTITAS NEXCHAT",12f,accent,true).apply { gravity=Gravity.CENTER })
+        area.addView(label("ID perangkat kamu",16f,muted).apply { gravity=Gravity.CENTER; setPadding(0,dp(24),0,dp(8)) })
+        area.addView(label(id,25f,Color.WHITE,true).apply { gravity=Gravity.CENTER; setPadding(dp(8),dp(12),dp(8),dp(12)); setBackgroundColor(panel) })
+        area.addView(label("Bagikan ID ini kepada teman agar mereka dapat menambahkan kamu sebagai kontak. ID ini dibuat dan disimpan di HP ini.",14f,muted).apply {
+            gravity=Gravity.CENTER; setPadding(dp(8),dp(20),dp(8),dp(20))
+        })
+        area.addView(Button(this).apply {
+            text="Salin ID perangkat"; isAllCaps=false
+            setOnClickListener {
+                val clipboard=getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("ID Nexchat",id))
+                Toast.makeText(this@MainActivity,"ID berhasil disalin",Toast.LENGTH_SHORT).show()
+            }
+        })
+        area.addView(Button(this).apply {
+            text="Bagikan ID"; isAllCaps=false
+            setOnClickListener {
+                val send=Intent(Intent.ACTION_SEND).apply {
+                    type="text/plain"
+                    putExtra(Intent.EXTRA_TEXT,"ID Nexchat saya: "+id)
+                }
+                startActivity(Intent.createChooser(send,"Bagikan ID Nexchat"))
+            }
+        })
+        r.addView(area,LinearLayout.LayoutParams(-1,0,1f))
+        nav(r,"Perangkat")
         setContentView(r)
     }
 
