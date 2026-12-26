@@ -275,7 +275,7 @@ class MainActivity : Activity() {
         val composer=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(dp(10),dp(4),dp(10),dp(4)); setBackgroundColor(panel) }
         val messageInput=EditText(this).apply { hint="Pesan ke perangkat terhubung"; setSingleLine(true); setTextColor(Color.WHITE); setHintTextColor(muted); layoutParams=LinearLayout.LayoutParams(0,-2,1f) }
         composer.addView(messageInput)
-        composer.addView(Button(this).apply { text="Kirim"; isAllCaps=false; setOnClickListener { val msg=messageInput.text.toString().trim(); if(msg.isNotEmpty()) { sendBluetoothMessage(msg); messageInput.text.clear() } } })
+        composer.addView(Button(this).apply { text="Kirim"; isAllCaps=false; setOnClickListener { val msg=messageInput.text.toString().trim(); if(msg.isNotEmpty()) { (connectedPeerId ?: contacts.lastOrNull()?.second)?.let { peerId -> sendBluetoothMessage(msg,peerId); messageInput.text.clear() } ?: Toast.makeText(this,"Pilih atau hubungkan kontak dulu",Toast.LENGTH_SHORT).show() } } })
         r.addView(composer)
         val controls=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(8),dp(16),dp(8)); setBackgroundColor(panel) }
         controls.addView(Button(this).apply {
