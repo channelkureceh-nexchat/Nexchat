@@ -53,6 +53,7 @@ class MainActivity : Activity() {
     private var activeChatMessages: LinearLayout? = null
     @Volatile private var appInForeground = false
     private val notificationChannelId = "nexchat_messages"
+    private var serviceEventsRegistered = false
 
     private fun dp(v:Int) = (v * resources.displayMetrics.density).toInt()
     private fun label(s:String, size:Float=16f, color:Int=Color.WHITE, bold:Boolean=false) =
