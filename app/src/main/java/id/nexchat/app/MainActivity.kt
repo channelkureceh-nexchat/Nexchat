@@ -54,6 +54,20 @@ class MainActivity : Activity() {
     @Volatile private var appInForeground = false
     private val notificationChannelId = "nexchat_messages"
     private var serviceEventsRegistered = false
+    private val serviceEvents = object: BroadcastReceiver() {
+        override fun onReceive(context:Context?, intent:Intent?) {
+            val event = intent?.getStringExtra(BluetoothKeepAliveService.EXTRA_EVENT) ?: return
+            val value = intent.getStringExtra(BluetoothKeepAliveService.EXTRA_VALUE).orEmpty()
+            val peer = intent.getStringExtra(BluetoothKeepAliveService.EXTRA_PEER)
+            when(event) {
+                BluetoothKeepAliveService.EVENT_CONNECTED -> { connectedPeerId=value; nearbyStatus?.text="Terhubung dengan ID $value"; suggestSaveContact(value,null) }
+                BluetoothKeepAliveService.EVENT_MESSAGE -> if(peer!=null) appendToInbox(peer,"Teman: "+value)
+                BluetoothKeepAliveService.EVENT_SENT -> if(peer!=null) appendToInbox(peer,"Saya: "+value)
+                BluetoothKeepAliveService.EVENT_DISCONNECTED -> { connectedPeerId=null; nearbyStatus?.text="Koneksi terputus" }
+                BluetoothKeepAliveService.EVENT_ERROR -> { nearbyStatus?.text=value; Toast.makeText(this@MainActivity,value,Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
 
     private fun dp(v:Int) = (v * resources.displayMetrics.density).toInt()
     private fun label(s:String, size:Float=16f, color:Int=Color.WHITE, bold:Boolean=false) =
