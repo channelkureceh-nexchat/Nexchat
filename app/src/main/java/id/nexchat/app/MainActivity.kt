@@ -2,6 +2,13 @@ package id.nexchat.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.Manifest
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -25,6 +32,9 @@ class MainActivity : Activity() {
     private val contacts = mutableListOf<Pair<String,String>>()
     private val chats = mutableMapOf<String,MutableList<String>>()
     private var inChat = false
+    private var nearbyReceiver: BroadcastReceiver? = null
+    private var nearbyAdapter: BluetoothAdapter? = null
+    private var nearbyList: LinearLayout? = null
 
     private fun dp(v:Int) = (v * resources.displayMetrics.density).toInt()
     private fun label(s:String, size:Float=16f, color:Int=Color.WHITE, bold:Boolean=false) =
@@ -129,6 +139,111 @@ class MainActivity : Activity() {
             prefs.edit().putString("device_id",id).apply()
         }
         return id
+    }
+
+    private fun showNearbyDevices() {
+        val r=root()
+        r.addView(header("Perangkat sekitar",true))
+        r.addView(label("Pencarian Bluetooth",13f,accent,true).apply { setPadding(dp(20),dp(4),dp(20),dp(8)) })
+        r.addView(label("Temukan perangkat di dekatmu. Penemuan perangkat belum berarti sudah terhubung atau bisa bertukar pesan.",13f,muted).apply { setPadding(dp(20),0,dp(20),dp(12)) })
+        val list=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(8),dp(20),dp(16)) }
+        nearbyList=list
+        val scroll=ScrollView(this)
+        scroll.addView(list)
+        r.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        val controls=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(8),dp(16),dp(8)); setBackgroundColor(panel) }
+        controls.addView(Button(this).apply {
+            text="Mulai pencarian"; isAllCaps=false
+            setOnClickListener { requestNearbyPermissionsAndScan() }
+        })
+        controls.addView(Button(this).apply {
+            text="Hentikan pencarian"; isAllCaps=false
+            setOnClickListener { stopNearbyScan(); Toast.makeText(this@MainActivity,"Pencarian dihentikan",Toast.LENGTH_SHORT).show() }
+        })
+        r.addView(controls)
+        nav(r,"Perangkat")
+        setContentView(r)
+        list.addView(label("Tekan Mulai pencarian untuk mencari perangkat Bluetooth.",14f,muted).apply { setPadding(0,dp(12),0,dp(12)) })
+    }
+
+    private fun requestNearbyPermissionsAndScan() {
+        val needed=if(Build.VERSION.SDK_INT>=31) arrayOf(Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_CONNECT)
+            else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        val missing=needed.filter { checkSelfPermission(it)!=PackageManager.PERMISSION_GRANTED }
+        if(missing.isNotEmpty()) {
+            requestPermissions(missing.toTypedArray(),4102)
+            return
+        }
+        startNearbyScan()
+    }
+
+    override fun onRequestPermissionsResult(requestCode:Int, permissions:Array<out String>, grantResults:IntArray) {
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults)
+        if(requestCode==4102) {
+            if(grantResults.isNotEmpty() && grantResults.all { it==PackageManager.PERMISSION_GRANTED }) startNearbyScan()
+            else Toast.makeText(this,"Izin Bluetooth/lokasi diperlukan untuk mencari perangkat sekitar",Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun stopNearbyScan() {
+        try { nearbyAdapter?.cancelDiscovery() } catch (_:SecurityException) {}
+        nearbyReceiver?.let { receiver ->
+            try { unregisterReceiver(receiver) } catch (_:IllegalArgumentException) {}
+        }
+        nearbyReceiver=null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun startNearbyScan() {
+        stopNearbyScan()
+        val adapter=BluetoothAdapter.getDefaultAdapter()
+        nearbyAdapter=adapter
+        val list=nearbyList
+        if(adapter==null) {
+            list?.addView(label("Perangkat ini tidak memiliki Bluetooth.",14f,muted))
+            return
+        }
+        try {
+            if(!adapter.isEnabled) {
+                Toast.makeText(this,"Aktifkan Bluetooth lalu tekan pencarian lagi",Toast.LENGTH_LONG).show()
+                startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                return
+            }
+            list?.removeAllViews()
+            list?.addView(label("Sedang mencari perangkat Bluetooth…",14f,accent))
+            val found=mutableSetOf<String>()
+            val receiver=object:BroadcastReceiver() {
+                override fun onReceive(context:Context?, intent:Intent?) {
+                    when(intent?.action) {
+                        BluetoothDevice.ACTION_FOUND -> {
+                            val device=if(Build.VERSION.SDK_INT>=33) intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE,BluetoothDevice::class.java)
+                                else intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                            device?.let {
+                                val address=it.address ?: return
+                                if(found.add(address)) {
+                                    val name=try { it.name ?: "Perangkat tanpa nama" } catch (_:SecurityException) { "Perangkat Bluetooth" }
+                                    list?.addView(label("$name\n$address",14f,Color.WHITE).apply {
+                                        setPadding(dp(12),dp(12),dp(12),dp(12)); setBackgroundColor(panel)
+                                    },0)
+                                }
+                            }
+                        }
+                        BluetoothAdapter.ACTION_DISCOVERY_FINISHED ->
+                            list?.addView(label("Pencarian selesai. Perangkat yang ditemukan belum terhubung.",12f,muted).apply { setPadding(0,dp(12),0,dp(8)) })
+                    }
+                }
+            }
+            val filter=android.content.IntentFilter().apply {
+                addAction(BluetoothDevice.ACTION_FOUND)
+                addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
+            }
+            if(Build.VERSION.SDK_INT>=33) registerReceiver(receiver,filter,Context.RECEIVER_NOT_EXPORTED)
+            else registerReceiver(receiver,filter)
+            nearbyReceiver=receiver
+            if(!adapter.startDiscovery()) Toast.makeText(this,"Bluetooth tidak dapat memulai pencarian",Toast.LENGTH_SHORT).show()
+        } catch (_:SecurityException) {
+            Toast.makeText(this,"Izin Bluetooth belum tersedia",Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun showDevice() {
