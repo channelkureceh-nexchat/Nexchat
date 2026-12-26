@@ -5,6 +5,11 @@ import android.app.AlertDialog
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothSocket
+import android.bluetooth.BluetoothServerSocket
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.PrintWriter
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.pm.PackageManager
@@ -35,6 +40,11 @@ class MainActivity : Activity() {
     private var nearbyReceiver: BroadcastReceiver? = null
     private var nearbyAdapter: BluetoothAdapter? = null
     private var nearbyList: LinearLayout? = null
+    @Volatile private var chatSocket: BluetoothSocket? = null
+    private var serverSocket: BluetoothServerSocket? = null
+    private val bluetoothUuid = UUID.fromString("8d6f4b20-6c2a-4a7d-9f31-2e5c8a0b7d11")
+    private var nearbyStatus: TextView? = null
+    private var nearbyMessages: LinearLayout? = null
 
     private fun dp(v:Int) = (v * resources.displayMetrics.density).toInt()
     private fun label(s:String, size:Float=16f, color:Int=Color.WHITE, bold:Boolean=false) =
@@ -144,14 +154,27 @@ class MainActivity : Activity() {
     private fun showNearbyDevices() {
         val r=root()
         r.addView(header("Perangkat sekitar",true))
-        r.addView(label("Pencarian Bluetooth",13f,accent,true).apply { setPadding(dp(20),dp(4),dp(20),dp(8)) })
+        r.addView(label("Bluetooth • koneksi dan pesan langsung",13f,accent,true).apply { setPadding(dp(20),dp(4),dp(20),dp(8)) })
         r.addView(label("Temukan perangkat di dekatmu. Penemuan perangkat belum berarti sudah terhubung atau bisa bertukar pesan.",13f,muted).apply { setPadding(dp(20),0,dp(20),dp(12)) })
         val list=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(8),dp(20),dp(16)) }
         nearbyList=list
+        nearbyStatus=label("Belum terhubung",13f,muted)
+        nearbyMessages=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(8),dp(20),dp(8)) }
+        r.addView(nearbyStatus)
+        r.addView(nearbyMessages)
         val scroll=ScrollView(this)
         scroll.addView(list)
         r.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        val composer=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(dp(10),dp(4),dp(10),dp(4)); setBackgroundColor(panel) }
+        val messageInput=EditText(this).apply { hint="Pesan ke perangkat terhubung"; setSingleLine(true); setTextColor(Color.WHITE); setHintTextColor(muted); layoutParams=LinearLayout.LayoutParams(0,-2,1f) }
+        composer.addView(messageInput)
+        composer.addView(Button(this).apply { text="Kirim"; isAllCaps=false; setOnClickListener { val msg=messageInput.text.toString().trim(); if(msg.isNotEmpty()) { sendBluetoothMessage(msg); messageInput.text.clear() } } })
+        r.addView(composer)
         val controls=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(8),dp(16),dp(8)); setBackgroundColor(panel) }
+        controls.addView(Button(this).apply {
+            text="Buka koneksi / tunggu teman"; isAllCaps=false
+            setOnClickListener { startBluetoothServer() }
+        })
         controls.addView(Button(this).apply {
             text="Mulai pencarian"; isAllCaps=false
             setOnClickListener { requestNearbyPermissionsAndScan() }
@@ -244,6 +267,72 @@ class MainActivity : Activity() {
         } catch (_:SecurityException) {
             Toast.makeText(this,"Izin Bluetooth belum tersedia",Toast.LENGTH_LONG).show()
         }
+    }
+
+
+    private fun appendNearbyMessage(message:String) {
+        runOnUiThread { nearbyMessages?.addView(label(message,14f,Color.WHITE).apply { setPadding(dp(10),dp(8),dp(10),dp(8)); setBackgroundColor(panel) }) }
+    }
+
+    @Suppress("MissingPermission")
+    private fun startBluetoothServer() {
+        if(Build.VERSION.SDK_INT>=31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED) { requestNearbyPermissionsAndScan(); return }
+        Thread {
+            try {
+                val adapter=BluetoothAdapter.getDefaultAdapter() ?: throw IllegalStateException("Bluetooth tidak tersedia")
+                serverSocket=adapter.listenUsingRfcommWithServiceRecord("Nexchat",bluetoothUuid)
+                runOnUiThread { nearbyStatus?.text="Menunggu koneksi dari teman…" }
+                val accepted=serverSocket!!.accept()
+                chatSocket=accepted
+                serverSocket?.close(); serverSocket=null
+                runOnUiThread { nearbyStatus?.text="Terhubung dengan " + (accepted.remoteDevice.name ?: "perangkat Nexchat") }
+                appendNearbyMessage("Koneksi Bluetooth berhasil dibuat.")
+                listenBluetoothMessages(accepted)
+            } catch(e:Exception) { runOnUiThread { nearbyStatus?.text="Koneksi gagal: " + (e.message ?: "coba lagi") } }
+        }.start()
+    }
+
+    @Suppress("MissingPermission")
+    private fun connectBluetoothDevice(device:BluetoothDevice) {
+        Thread {
+            try {
+                nearbyAdapter?.cancelDiscovery()
+                runOnUiThread { nearbyStatus?.text="Menghubungkan ke " + (device.name ?: "perangkat") + "…" }
+                val socket=device.createRfcommSocketToServiceRecord(bluetoothUuid)
+                socket.connect()
+                chatSocket=socket
+                runOnUiThread { nearbyStatus?.text="Terhubung dengan " + (device.name ?: "perangkat Nexchat") }
+                appendNearbyMessage("Koneksi Bluetooth berhasil dibuat.")
+                listenBluetoothMessages(socket)
+            } catch(e:Exception) { runOnUiThread { nearbyStatus?.text="Gagal terhubung. Pastikan teman membuka mode tunggu koneksi." } }
+        }.start()
+    }
+
+    private fun listenBluetoothMessages(socket:BluetoothSocket) {
+        Thread {
+            try {
+                val reader=BufferedReader(InputStreamReader(socket.inputStream, Charsets.UTF_8))
+                while(socket.isConnected) { val line=reader.readLine() ?: break; appendNearbyMessage("Teman: " + line) }
+            } catch(_:Exception) { }
+            runOnUiThread { nearbyStatus?.text="Koneksi terputus" }
+        }.start()
+    }
+
+    private fun sendBluetoothMessage(message:String) {
+        Thread {
+            try {
+                val socket=chatSocket ?: throw IllegalStateException("Belum terhubung")
+                PrintWriter(socket.outputStream, true).println(message.replace("\n"," "))
+                appendNearbyMessage("Saya: " + message)
+            } catch(e:Exception) { runOnUiThread { Toast.makeText(this,"Pesan gagal dikirim: " + (e.message ?: "tidak terhubung"),Toast.LENGTH_LONG).show() } }
+        }.start()
+    }
+
+    private fun closeBluetoothConnection() {
+        try { chatSocket?.close() } catch(_:Exception) {}
+        chatSocket=null
+        try { serverSocket?.close() } catch(_:Exception) {}
+        serverSocket=null
     }
 
     private fun showDevice() {
@@ -388,6 +477,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         stopNearbyScan()
+        closeBluetoothConnection()
         super.onDestroy()
     }
 
