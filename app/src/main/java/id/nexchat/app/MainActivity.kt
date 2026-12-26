@@ -8,6 +8,10 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import android.text.Editable
+import android.text.TextWatcher
+import org.json.JSONArray
+import org.json.JSONObject
 
 class MainActivity : Activity() {
     private val bg = Color.rgb(10,17,31)
@@ -31,9 +35,51 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
+        loadData()
         window.statusBarColor=bg
         window.navigationBarColor=Color.BLACK
         showWelcome()
+    }
+
+    private fun saveData() {
+        try {
+            val contactArray=JSONArray()
+            contacts.forEach { contact -> contactArray.put(JSONObject().put("name",contact.first).put("id",contact.second)) }
+            val chatObject=JSONObject()
+            chats.forEach { (id,history) ->
+                val messages=JSONArray()
+                history.forEach { messages.put(it) }
+                chatObject.put(id,messages)
+            }
+            getSharedPreferences("nexchat_local",MODE_PRIVATE).edit()
+                .putString("contacts",contactArray.toString())
+                .putString("chats",chatObject.toString()).apply()
+        } catch (_:Exception) {
+            Toast.makeText(this,"Gagal menyimpan data lokal",Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun loadData() {
+        try {
+            val prefs=getSharedPreferences("nexchat_local",MODE_PRIVATE)
+            val contactArray=JSONArray(prefs.getString("contacts","[]") ?: "[]")
+            for(i in 0 until contactArray.length()) {
+                val item=contactArray.getJSONObject(i)
+                contacts.add(Pair(item.optString("name"),item.optString("id")))
+            }
+            val chatObject=JSONObject(prefs.getString("chats","{}") ?: "{}")
+            val keys=chatObject.keys()
+            while(keys.hasNext()) {
+                val id=keys.next()
+                val messages=chatObject.optJSONArray(id) ?: JSONArray()
+                val history=mutableListOf<String>()
+                for(i in 0 until messages.length()) history.add(messages.optString(i))
+                chats[id]=history
+            }
+        } catch (_:Exception) {
+            contacts.clear(); chats.clear()
+            Toast.makeText(this,"Data lokal tidak dapat dibaca",Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun showWelcome() {
@@ -76,18 +122,38 @@ class MainActivity : Activity() {
         r.addView(header("Kontak"))
         r.addView(label("Kontak Nexchat kamu",14f,muted).apply { setPadding(dp(20),0,dp(20),dp(12)) })
         r.addView(Button(this).apply { text="＋  Tambah kontak"; isAllCaps=false; setOnClickListener { addContact() } },
-            LinearLayout.LayoutParams(-1,-2).apply { setMargins(dp(20),0,dp(20),dp(16)) })
+            LinearLayout.LayoutParams(-1,-2).apply { setMargins(dp(20),0,dp(20),dp(10)) })
+        val search=EditText(this).apply {
+            hint="Cari nama atau ID kontak"; setSingleLine(true)
+            setTextColor(Color.WHITE); setHintTextColor(muted)
+            setPadding(dp(14),dp(12),dp(14),dp(12)); setBackgroundColor(panel)
+        }
+        r.addView(search,LinearLayout.LayoutParams(-1,-2).apply { setMargins(dp(20),0,dp(20),dp(14)) })
         val scroll=ScrollView(this)
         val list=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),0,dp(20),dp(20)) }
-        if(contacts.isEmpty()) {
-            list.addView(label("Belum ada kontak",18f,Color.WHITE,true).apply { gravity=Gravity.CENTER; setPadding(0,dp(40),0,dp(8)) })
-            list.addView(label("Tekan Tambah kontak untuk membuat kontak lokal pertama.",13f,muted).apply { gravity=Gravity.CENTER })
-        } else contacts.forEach { c ->
-            val item=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(14),dp(16),dp(14)); setBackgroundColor(panel); layoutParams=LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) }; setOnClickListener { openChat(c) } }
-            item.addView(label(c.first,16f,Color.WHITE,true))
-            item.addView(label(c.second,12f,muted))
-            list.addView(item)
+        fun render(query:String) {
+            list.removeAllViews()
+            val filtered=contacts.filter { it.first.contains(query,true) || it.second.contains(query,true) }
+            if(filtered.isEmpty()) {
+                val message=if(contacts.isEmpty()) "Belum ada kontak. Tekan Tambah kontak untuk membuat kontak lokal pertama." else "Kontak tidak ditemukan."
+                list.addView(label(message,14f,muted).apply { gravity=Gravity.CENTER; setPadding(dp(8),dp(36),dp(8),dp(12)) })
+            } else filtered.forEach { contact ->
+                val item=LinearLayout(this).apply {
+                    orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(14),dp(16),dp(14))
+                    setBackgroundColor(panel); layoutParams=LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) }
+                    setOnClickListener { openChat(contact) }
+                }
+                item.addView(label(contact.first,16f,Color.WHITE,true))
+                item.addView(label(contact.second,12f,muted))
+                list.addView(item)
+            }
         }
+        render("")
+        search.addTextChangedListener(object:TextWatcher {
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int) {}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) { render(s?.toString().orEmpty()) }
+            override fun afterTextChanged(s:Editable?) {}
+        })
         scroll.addView(list)
         r.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         nav(r,"Kontak")
@@ -105,7 +171,7 @@ class MainActivity : Activity() {
                 val n=name.text.toString().trim(); val code=id.text.toString().trim()
                 if(n.isEmpty() || code.isEmpty()) Toast.makeText(this,"Nama dan ID wajib diisi",Toast.LENGTH_SHORT).show()
                 else if(contacts.any { it.second.equals(code,true) }) Toast.makeText(this,"ID sudah terdaftar",Toast.LENGTH_SHORT).show()
-                else { contacts.add(Pair(n,code)); showContacts() }
+                else { contacts.add(Pair(n,code)); saveData(); showContacts() }
             }.show()
     }
 
@@ -129,7 +195,7 @@ class MainActivity : Activity() {
         composer.addView(input)
         composer.addView(Button(this).apply { text="Kirim"; isAllCaps=false; setOnClickListener {
             val msg=input.text.toString().trim()
-            if(msg.isNotEmpty()) { chats.getOrPut(contact.second){ mutableListOf() }.add(msg); input.text.clear(); refresh(); scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
+            if(msg.isNotEmpty()) { chats.getOrPut(contact.second){ mutableListOf() }.add(msg); saveData(); input.text.clear(); refresh(); scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
         } })
         r.addView(composer)
         setContentView(r)
