@@ -10,6 +10,8 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.os.Build
 import android.os.IBinder
 import org.json.JSONArray
@@ -28,6 +30,8 @@ class BluetoothKeepAliveService : Service() {
     @Volatile private var serverSocket: android.bluetooth.BluetoothServerSocket? = null
     @Volatile private var serverRunning = false
     @Volatile private var connecting = false
+    @Volatile private var reconnectRunning = false
+    private var bluetoothStateReceiver: BroadcastReceiver? = null
     private val uuid = UUID.fromString("8d6f4b20-6c2a-4a7d-9f31-2e5c8a0b7d11")
 
     override fun onCreate() {
@@ -37,6 +41,19 @@ class BluetoothKeepAliveService : Service() {
             manager.createNotificationChannel(NotificationChannel(channelId, "Koneksi Nexchat", NotificationManager.IMPORTANCE_LOW))
             manager.createNotificationChannel(NotificationChannel(messageChannelId, "Pesan Nexchat", NotificationManager.IMPORTANCE_HIGH))
         }
+        bluetoothStateReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
+                when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
+                    BluetoothAdapter.STATE_ON -> {
+                        startServer()
+                        startAutoReconnect()
+                    }
+                    BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> closeSocket()
+                }
+            }
+        }
+        registerReceiver(bluetoothStateReceiver, android.content.IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -46,7 +63,10 @@ class BluetoothKeepAliveService : Service() {
             .setContentText("Menjaga koneksi Bluetooth agar pesan tetap diterima.")
             .setOngoing(true).build())
         when (intent?.action) {
-            ACTION_SERVER -> startServer()
+            ACTION_SERVER -> {
+                startServer()
+                startAutoReconnect()
+            }
             ACTION_CONNECT -> {
                 val address = intent.getStringExtra(EXTRA_ADDRESS)
                 if (!address.isNullOrBlank()) connect(address)
@@ -141,6 +161,54 @@ class BluetoothKeepAliveService : Service() {
         }.start()
     }
 
+
+    private fun rememberPeerAddress(id: String, address: String) {
+        try {
+            val prefs = getSharedPreferences("nexchat_local", MODE_PRIVATE)
+            val known = JSONObject(prefs.getString("known_peer_addresses", "{}") ?: "{}")
+            known.put(id, address)
+            prefs.edit().putString("known_peer_addresses", known.toString()).apply()
+        } catch (_: Exception) {}
+    }
+
+    @Suppress("MissingPermission")
+    @Synchronized
+    private fun startAutoReconnect() {
+        if (reconnectRunning) return
+        reconnectRunning = true
+        Thread {
+            try {
+                while (reconnectRunning) {
+                    try {
+                        val adapter = BluetoothAdapter.getDefaultAdapter()
+                        if (adapter != null && adapter.isEnabled && socket?.isConnected != true && !connecting) {
+                            val prefs = getSharedPreferences("nexchat_local", MODE_PRIVATE)
+                            val known = JSONObject(prefs.getString("known_peer_addresses", "{}") ?: "{}")
+                            val localAddress = adapter.address ?: ""
+                            val iterator = known.keys()
+                            var started = false
+                            while (iterator.hasNext() && !started) {
+                                val id = iterator.next()
+                                val address = known.optString(id)
+                                if (address.isBlank()) continue
+                                // Only the device with the lexicographically lower Bluetooth address initiates.
+                                if (localAddress.isNotBlank() && localAddress.compareTo(address, ignoreCase = true) > 0) continue
+                                val bonded = try { adapter.bondedDevices.any { it.address.equals(address, true) } } catch (_: Exception) { false }
+                                if (bonded) {
+                                    connect(address)
+                                    started = true
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {}
+                    try { Thread.sleep(5000) } catch (_: InterruptedException) { break }
+                }
+            } finally {
+                reconnectRunning = false
+            }
+        }.start()
+    }
+
     private fun establish(connection: BluetoothSocket) {
         socket = connection
         var connectedId: String? = null
@@ -154,6 +222,7 @@ class BluetoothKeepAliveService : Service() {
             if (!identity.startsWith("NXID:") || !id.matches(Regex("^NX-[0-9A-F]{12}$"))) error("Identitas Nexchat teman tidak valid")
             peerId = id
             connectedId = id
+            rememberPeerAddress(id, connection.remoteDevice.address)
             broadcast(EVENT_CONNECTED, id)
             while (connection.isConnected) {
                 val line = reader.readLine() ?: break
@@ -238,8 +307,11 @@ class BluetoothKeepAliveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() {
         serverRunning = false
+        reconnectRunning = false
         try { serverSocket?.close() } catch (_: Exception) {}
         closeSocket()
+        try { bluetoothStateReceiver?.let { unregisterReceiver(it) } } catch (_: Exception) {}
+        bluetoothStateReceiver = null
         super.onDestroy()
     }
 
