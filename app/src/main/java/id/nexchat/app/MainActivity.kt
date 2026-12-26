@@ -656,7 +656,6 @@ class MainActivity : Activity() {
             val msg=input.text.toString().trim()
             if(msg.isNotEmpty()) {
                 sendBluetoothMessage(msg,contact.second)
-                appendToInbox(contact.second,"Menunggu koneksi: "+msg)
                 input.text.clear()
             }
         } })
