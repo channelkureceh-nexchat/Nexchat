@@ -1,6 +1,10 @@
 package id.nexchat.app
 
 import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.AlertDialog
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
@@ -49,6 +53,8 @@ class MainActivity : Activity() {
     @Volatile private var connectedPeerId: String? = null
     private var activeChatId: String? = null
     private var activeChatMessages: LinearLayout? = null
+    @Volatile private var appInForeground = false
+    private val notificationChannelId = "nexchat_messages"
 
     private fun dp(v:Int) = (v * resources.displayMetrics.density).toInt()
     private fun label(s:String, size:Float=16f, color:Int=Color.WHITE, bold:Boolean=false) =
@@ -64,9 +70,65 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         loadData()
+        createMessageNotificationChannel()
         window.statusBarColor=bg
         window.navigationBarColor=Color.BLACK
         showWelcome()
+        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),4103)
+        }
+        handleNotificationIntent(intent)
+    }
+
+    private fun createMessageNotificationChannel() {
+        if(Build.VERSION.SDK_INT>=26) {
+            val channel=NotificationChannel(notificationChannelId,"Pesan Nexchat",NotificationManager.IMPORTANCE_HIGH).apply {
+                description="Pemberitahuan pesan baru dari kontak Nexchat"
+            }
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+    }
+
+    private fun showMessageNotification(peerId:String, message:String) {
+        if(appInForeground && activeChatId==peerId) return
+        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) return
+        val contact=contacts.firstOrNull { it.second==peerId }
+        val openIntent=Intent(this,MainActivity::class.java).apply {
+            flags=Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("open_chat_id",peerId)
+        }
+        val pending=PendingIntent.getActivity(this,peerId.hashCode(),openIntent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val notification=Notification.Builder(this,notificationChannelId)
+            .setSmallIcon(android.R.drawable.sym_action_chat)
+            .setContentTitle(contact?.first ?: peerId)
+            .setContentText(message)
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+            .build()
+        getSystemService(NotificationManager::class.java).notify(peerId.hashCode(),notification)
+    }
+
+    private fun handleNotificationIntent(source:Intent?) {
+        val peerId=source?.getStringExtra("open_chat_id") ?: return
+        val contact=contacts.firstOrNull { it.second==peerId } ?: return
+        source.removeExtra("open_chat_id")
+        openChat(contact)
+    }
+
+    override fun onNewIntent(intent:Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        appInForeground=true
+    }
+
+    override fun onPause() {
+        appInForeground=false
+        super.onPause()
     }
 
     private fun saveData() {
@@ -206,7 +268,13 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode:Int, permissions:Array<out String>, grantResults:IntArray) {
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
-        if(requestCode==4102) {
+        if(requestCode==4103) {
+            if(grantResults.isNotEmpty() && grantResults[0]==PackageManager.PERMISSION_GRANTED) {
+                Toast.makeText(this,"Notifikasi Nexchat diaktifkan",Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this,"Izin notifikasi ditolak. Notifikasi pesan tidak akan ditampilkan.",Toast.LENGTH_LONG).show()
+            }
+        } else if(requestCode==4102) {
             if(grantResults.isNotEmpty() && grantResults.all { it==PackageManager.PERMISSION_GRANTED }) {
                 if(pendingServerStart) { pendingServerStart=false; startBluetoothServer() }
                 else startNearbyScan()
@@ -363,6 +431,7 @@ class MainActivity : Activity() {
                 while(socket.isConnected) {
                     val line=reader.readLine() ?: break
                     appendToInbox(peerId,"Teman: "+line)
+                    runOnUiThread { showMessageNotification(peerId,line) }
                     appendNearbyMessage("Teman: "+line)
                 }
             } catch(e:Exception) {
