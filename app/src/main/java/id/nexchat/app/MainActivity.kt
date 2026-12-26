@@ -1,224 +1,141 @@
 package id.nexchat.app
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
-import android.widget.Toast
+import android.widget.*
 
 class MainActivity : Activity() {
-    private val bg = Color.rgb(10, 17, 31)
-    private val panel = Color.rgb(20, 30, 47)
-    private val accent = Color.rgb(66, 210, 180)
-    private val muted = Color.rgb(170, 182, 198)
+    private val bg = Color.rgb(10,17,31)
+    private val panel = Color.rgb(20,30,47)
+    private val accent = Color.rgb(66,210,180)
+    private val muted = Color.rgb(170,182,198)
+    private val contacts = mutableListOf<Pair<String,String>>()
+    private val chats = mutableMapOf<String,MutableList<String>>()
+    private var inChat = false
 
-    override fun onCreate(savedInstanceState: Bundle?) {
+    private fun dp(v:Int) = (v * resources.displayMetrics.density).toInt()
+    private fun label(s:String, size:Float=16f, color:Int=Color.WHITE, bold:Boolean=false) =
+        TextView(this).apply { text=s; textSize=size; setTextColor(color); if(bold) setTypeface(null, android.graphics.Typeface.BOLD) }
+    private fun root() = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(bg) }
+    private fun header(title:String, back:Boolean=false): LinearLayout {
+        val h=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(dp(20),dp(18),dp(20),dp(18)) }
+        if(back) h.addView(label("‹",34f,accent,true).apply { setPadding(0,0,dp(16),0); setOnClickListener { inChat=false; showContacts() } })
+        h.addView(label(title,23f,Color.WHITE,true))
+        return h
+    }
+
+    override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = bg
-        window.navigationBarColor = Color.BLACK
+        window.statusBarColor=bg
+        window.navigationBarColor=Color.BLACK
         showWelcome()
     }
 
-    private fun dp(value: Int): Int =
-        (value * resources.displayMetrics.density).toInt()
-
-    private fun makeText(
-        value: String,
-        size: Float,
-        color: Int,
-        bold: Boolean = false
-    ): TextView = TextView(this).apply {
-        text = value
-        textSize = size
-        setTextColor(color)
-        if (bold) setTypeface(null, android.graphics.Typeface.BOLD)
+    private fun showWelcome() {
+        val r=root().apply { gravity=Gravity.CENTER; setPadding(dp(28),dp(32),dp(28),dp(32)) }
+        r.addView(label("N",42f,bg,true).apply { gravity=Gravity.CENTER; setBackgroundColor(accent); layoutParams=LinearLayout.LayoutParams(dp(76),dp(76)).apply { gravity=Gravity.CENTER; bottomMargin=dp(24) } })
+        r.addView(label("Nexchat",30f,Color.WHITE,true).apply { gravity=Gravity.CENTER })
+        r.addView(label("Tetap terhubung, bahkan tanpa internet.",15f,muted).apply { gravity=Gravity.CENTER; setPadding(0,dp(10),0,dp(30) })
+        r.addView(Button(this).apply { text="Mulai"; isAllCaps=false; setOnClickListener { showHome() } })
+        setContentView(r)
     }
 
-    private fun showWelcome() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(28), dp(32), dp(28), dp(32))
-            setBackgroundColor(bg)
+    private fun nav(r:LinearLayout, selected:String) {
+        val bar=LinearLayout(this).apply { gravity=Gravity.CENTER; setPadding(dp(6),dp(10),dp(6),dp(10)); setBackgroundColor(panel) }
+        listOf("Beranda","Kontak","Perangkat","Setelan").forEach { item ->
+            bar.addView(label(item,11f,if(item==selected) accent else muted,item==selected).apply {
+                gravity=Gravity.CENTER; setPadding(dp(4),dp(8),dp(4),dp(8))
+                layoutParams=LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f)
+                setOnClickListener { when(item) { "Beranda" -> showHome(); "Kontak" -> showContacts(); else -> Toast.makeText(this@MainActivity,"Fitur segera hadir",Toast.LENGTH_SHORT).show() } }
+            })
         }
-        val logo = makeText("N", 42f, bg, true).apply {
-            gravity = Gravity.CENTER
-            setBackgroundColor(accent)
-            layoutParams = LinearLayout.LayoutParams(dp(76), dp(76)).apply {
-                gravity = Gravity.CENTER
-                bottomMargin = dp(24)
-            }
-        }
-        val title = makeText("Nexchat", 30f, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER
-        }
-        val subtitle = makeText(
-            "Tetap terhubung, bahkan tanpa internet.", 15f, muted
-        ).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(10), 0, dp(30))
-        }
-        val status = makeText("FONDASI APLIKASI BERHASIL DIMUAT", 12f, accent).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(18), 0, dp(18))
-        }
-        val button = Button(this).apply {
-            text = "Mulai"
-            isAllCaps = false
-            setOnClickListener { showHome() }
-        }
-        root.addView(logo)
-        root.addView(title)
-        root.addView(subtitle)
-        root.addView(status)
-        root.addView(button, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-        setContentView(root)
+        r.addView(bar)
     }
 
     private fun showHome() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(bg)
-        }
+        val r=root()
+        r.addView(header("Nexchat"))
+        r.addView(label("●  MODE LOKAL  •  OFFLINE",12f,accent,true).apply { setPadding(dp(20),dp(8),dp(20),dp(8)) })
+        val area=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER; setPadding(dp(20),dp(30),dp(20),dp(30)) }
+        area.addView(label("💬",38f).apply { gravity=Gravity.CENTER })
+        area.addView(label(if(chats.isEmpty()) "Belum ada percakapan" else "Chat lokal tersedia",18f,Color.WHITE,true).apply { gravity=Gravity.CENTER; setPadding(0,dp(12),0,dp(8)) })
+        area.addView(label("Tambahkan kontak untuk membuka ruang chat.",13f,muted).apply { gravity=Gravity.CENTER })
+        area.addView(Button(this).apply { text="＋  Mulai chat baru"; isAllCaps=false; setOnClickListener { showContacts() } })
+        r.addView(area,LinearLayout.LayoutParams(-1,0,1f))
+        nav(r,"Beranda")
+        setContentView(r)
+    }
 
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(20), dp(22), dp(20), dp(18))
+    private fun showContacts() {
+        val r=root()
+        r.addView(header("Kontak"))
+        r.addView(label("Kontak Nexchat kamu",14f,muted).apply { setPadding(dp(20),0,dp(20),dp(12)) })
+        r.addView(Button(this).apply { text="＋  Tambah kontak"; isAllCaps=false; setOnClickListener { addContact() } },
+            LinearLayout.LayoutParams(-1,-2).apply { setMargins(dp(20),0,dp(20),dp(16)) })
+        val scroll=ScrollView(this)
+        val list=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),0,dp(20),dp(20)) }
+        if(contacts.isEmpty()) {
+            list.addView(label("Belum ada kontak",18f,Color.WHITE,true).apply { gravity=Gravity.CENTER; setPadding(0,dp(40),0,dp(8)) })
+            list.addView(label("Tekan Tambah kontak untuk membuat kontak lokal pertama.",13f,muted).apply { gravity=Gravity.CENTER })
+        } else contacts.forEach { c ->
+            val item=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(14),dp(16),dp(14)); setBackgroundColor(panel); layoutParams=LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(10) }; setOnClickListener { openChat(c) } }
+            item.addView(label(c.first,16f,Color.WHITE,true))
+            item.addView(label(c.second,12f,muted))
+            list.addView(item)
         }
-        val logo = makeText("N", 22f, bg, true).apply {
-            gravity = Gravity.CENTER
-            setBackgroundColor(accent)
-            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
-        }
-        val brand = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), 0, 0, 0)
-        }
-        brand.addView(makeText("Nexchat", 22f, Color.WHITE, true))
-        brand.addView(makeText("Ruang komunikasi kamu", 12f, muted))
-        val headerSpacer = View(this)
-        header.addView(logo)
-        header.addView(brand)
-        header.addView(headerSpacer, LinearLayout.LayoutParams(0, 1, 1f))
-        header.addView(makeText("⋮", 28f, Color.WHITE).apply {
-            gravity = Gravity.CENTER
-            setOnClickListener {
-                Toast.makeText(this@MainActivity, "Menu lainnya segera hadir", Toast.LENGTH_SHORT).show()
-            }
-        })
-        root.addView(header)
+        scroll.addView(list)
+        r.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        nav(r,"Kontak")
+        setContentView(r)
+    }
 
-        val connection = makeText("●  MODE LOKAL  •  OFFLINE", 12f, accent, true).apply {
-            setPadding(dp(20), dp(8), dp(20), dp(8))
-        }
-        root.addView(connection)
+    private fun addContact() {
+        val form=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(8),dp(20),0) }
+        val name=EditText(this).apply { hint="Nama kontak" }
+        val id=EditText(this).apply { hint="ID / kode kontak" }
+        form.addView(name); form.addView(id)
+        AlertDialog.Builder(this).setTitle("Tambah kontak").setView(form)
+            .setNegativeButton("Batal",null)
+            .setPositiveButton("Simpan") { _,_ ->
+                val n=name.text.toString().trim(); val code=id.text.toString().trim()
+                if(n.isEmpty() || code.isEmpty()) Toast.makeText(this,"Nama dan ID wajib diisi",Toast.LENGTH_SHORT).show()
+                else if(contacts.any { it.second.equals(code,true) }) Toast.makeText(this,"ID sudah terdaftar",Toast.LENGTH_SHORT).show()
+                else { contacts.add(Pair(n,code)); showContacts() }
+            }.show()
+    }
 
-        val search = EditText(this).apply {
-            hint = "Cari percakapan atau kontak"
-            setHintTextColor(muted)
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            setSingleLine(true)
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            setBackgroundColor(panel)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                setMargins(dp(20), dp(14), dp(20), dp(18))
-            }
+    private fun openChat(contact:Pair<String,String>) {
+        inChat=true
+        val r=root()
+        r.addView(header(contact.first,true))
+        r.addView(label("ID: "+contact.second+"  •  Chat lokal (demo)",12f,muted).apply { setPadding(dp(20),0,dp(20),dp(10)) })
+        val scroll=ScrollView(this)
+        val messages=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(10),dp(16),dp(10)) }
+        fun refresh() {
+            messages.removeAllViews()
+            val history=chats[contact.second].orEmpty()
+            if(history.isEmpty()) messages.addView(label("Belum ada pesan. Tulis pesan pertama di bawah.",14f,muted).apply { gravity=Gravity.CENTER; setPadding(dp(8),dp(36),dp(8),dp(20)) })
+            else history.forEach { msg -> messages.addView(label(msg,14f,Color.WHITE).apply { setPadding(dp(14),dp(10),dp(14),dp(10)); setBackgroundColor(panel); layoutParams=LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(8) } }) }
         }
-        root.addView(search)
+        refresh(); scroll.addView(messages)
+        r.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        val composer=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(dp(8),dp(6),dp(8),dp(6)); setBackgroundColor(panel) }
+        val input=EditText(this).apply { hint="Tulis pesan..."; setHintTextColor(muted); setTextColor(Color.WHITE); setSingleLine(true); layoutParams=LinearLayout.LayoutParams(0,-2,1f) }
+        composer.addView(input)
+        composer.addView(Button(this).apply { text="Kirim"; isAllCaps=false; setOnClickListener {
+            val msg=input.text.toString().trim()
+            if(msg.isNotEmpty()) { chats.getOrPut(contact.second){ mutableListOf() }.add(msg); input.text.clear(); refresh(); scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
+        } })
+        r.addView(composer)
+        setContentView(r)
+    }
 
-        val scroll = ScrollView(this)
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), 0, dp(20), dp(20))
-        }
-        content.addView(makeText("Beranda", 26f, Color.WHITE, true))
-        content.addView(makeText("Percakapan terbaru", 14f, muted).apply {
-            setPadding(0, dp(6), 0, dp(18))
-        })
-
-        val emptyCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(20), dp(28), dp(20), dp(28))
-            setBackgroundColor(panel)
-        }
-        emptyCard.addView(makeText("💬", 38f, Color.WHITE).apply {
-            gravity = Gravity.CENTER
-        })
-        emptyCard.addView(makeText("Belum ada percakapan", 18f, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(12), 0, dp(8))
-        })
-        emptyCard.addView(makeText(
-            "Mulai chat baru untuk melihat percakapanmu di sini.",
-            13f, muted
-        ).apply {
-            gravity = Gravity.CENTER
-        })
-        val newChat = Button(this).apply {
-            text = "＋  Mulai chat baru"
-            isAllCaps = false
-            setOnClickListener {
-                Toast.makeText(this@MainActivity, "Fitur chat sedang kita bangun", Toast.LENGTH_SHORT).show()
-            }
-        }
-        emptyCard.addView(newChat, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(18) })
-        content.addView(emptyCard)
-
-        content.addView(makeText("Yang akan hadir", 18f, Color.WHITE, true).apply {
-            setPadding(0, dp(26), 0, dp(12))
-        })
-        content.addView(makeText(
-            "• Kontak dan undangan pribadi\n• Menemukan perangkat di sekitar\n• Chat offline dan enkripsi",
-            14f, muted
-        ).apply {
-            setPadding(dp(16), dp(16), dp(16), dp(16))
-            setBackgroundColor(panel)
-        })
-
-        scroll.addView(content)
-        root.addView(scroll, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-        ))
-
-        val nav = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(6), dp(10), dp(6), dp(10))
-            setBackgroundColor(panel)
-        }
-        val navItems = listOf("Beranda", "Kontak", "Perangkat", "Setelan")
-        navItems.forEachIndexed { index, label ->
-            val item = makeText(label, 11f, if (index == 0) accent else muted, index == 0).apply {
-                gravity = Gravity.CENTER
-                setPadding(dp(4), dp(8), dp(4), dp(8))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                setOnClickListener {
-                    if (index == 0) {
-                        showHome()
-                    } else {
-                        Toast.makeText(this@MainActivity, "$label sedang kita siapkan", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-            nav.addView(item)
-        }
-        root.addView(nav)
-        setContentView(root)
+    override fun onBackPressed() {
+        if(inChat) { inChat=false; showContacts() } else showHome()
     }
 }
