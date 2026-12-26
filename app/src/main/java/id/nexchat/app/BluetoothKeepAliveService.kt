@@ -82,9 +82,12 @@ class BluetoothKeepAliveService : Service() {
                 val targetPeer = intent.getStringExtra(EXTRA_PEER) ?: peerId
                 if (!text.isNullOrBlank()) {
                     send(targetPeer, text)
-                    // Refresh the notification action after each inline reply so it can be used again.
-                    if (!targetPeer.isNullOrBlank()) showMessageNotification(targetPeer, "Balasan dikirim")
+                    if (!targetPeer.isNullOrBlank()) showMessageNotification(targetPeer, "", true)
                 }
+            }
+            ACTION_MARK_READ -> {
+                val targetPeer = intent.getStringExtra(EXTRA_PEER) ?: peerId
+                if (!targetPeer.isNullOrBlank()) sendReadReceipts(targetPeer)
             }
             ACTION_STOP -> {
                 serverRunning = false
@@ -256,9 +259,10 @@ class BluetoothKeepAliveService : Service() {
                         "ACK" -> {
                             val messageId = packet.optString("id")
                             val deliveredText = acknowledgeOutgoingMessage(id, messageId)
-                            if (deliveredText != null) {
-                                broadcast(EVENT_SENT, deliveredText, id)
-                            }
+                            if (deliveredText != null) broadcast(EVENT_SENT, deliveredText, id)
+                        }
+                        "READ" -> {
+                            markOutgoingMessagesRead(id, packet.optJSONArray("ids") ?: JSONArray())
                         }
                         else -> {
                             storeMessage(id, "Teman: " + line)
