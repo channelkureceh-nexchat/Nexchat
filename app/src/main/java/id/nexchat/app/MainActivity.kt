@@ -91,9 +91,6 @@ class MainActivity : Activity() {
         val bluetoothAdapter=BluetoothAdapter.getDefaultAdapter()
         if(bluetoothAdapter!=null && bluetoothAdapter.isEnabled) {
             startConnectionKeepAliveService(BluetoothKeepAliveService.ACTION_SERVER)
-            try {
-                startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION,300))
-            } catch (_:Exception) {}
         }
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),4103)
@@ -150,6 +147,7 @@ class MainActivity : Activity() {
             if(Build.VERSION.SDK_INT>=33) registerReceiver(serviceEvents,filter,Context.RECEIVER_NOT_EXPORTED) else registerReceiver(serviceEvents,filter)
             serviceEventsRegistered=true
         }
+        startConnectionKeepAliveService(BluetoothKeepAliveService.ACTION_STATUS)
     }
 
     override fun onPause() {
