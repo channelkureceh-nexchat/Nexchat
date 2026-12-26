@@ -62,7 +62,8 @@ class MainActivity : Activity() {
             when(event) {
                 BluetoothKeepAliveService.EVENT_CONNECTED -> { connectedPeerId=value; nearbyStatus?.text="Terhubung dengan ID $value"; suggestSaveContact(value,null) }
                 BluetoothKeepAliveService.EVENT_MESSAGE -> if(peer!=null) appendToInbox(peer,"Teman: "+value)
-                BluetoothKeepAliveService.EVENT_SENT -> if(peer!=null) appendToInbox(peer,"Saya: "+value)
+                BluetoothKeepAliveService.EVENT_QUEUED -> if(peer!=null) appendToInbox(peer,"Menunggu koneksi: "+value)
+                BluetoothKeepAliveService.EVENT_SENT -> if(peer!=null) markPendingMessageSent(peer,value)
                 BluetoothKeepAliveService.EVENT_DISCONNECTED -> { connectedPeerId=null; nearbyStatus?.text="Koneksi terputus" }
                 BluetoothKeepAliveService.EVENT_ERROR -> { nearbyStatus?.text=value; Toast.makeText(this@MainActivity,value,Toast.LENGTH_LONG).show() }
             }
@@ -242,11 +243,12 @@ class MainActivity : Activity() {
         return id
     }
 
-    private fun startConnectionKeepAliveService(action:String, address:String?=null, text:String?=null) {
+    private fun startConnectionKeepAliveService(action:String, address:String?=null, text:String?=null, peerId:String?=null) {
         val serviceIntent=Intent(this,BluetoothKeepAliveService::class.java).apply {
             this.action=action
             if(address!=null) putExtra(BluetoothKeepAliveService.EXTRA_ADDRESS,address)
             if(text!=null) putExtra(BluetoothKeepAliveService.EXTRA_TEXT,text)
+            if(peerId!=null) putExtra(BluetoothKeepAliveService.EXTRA_PEER,peerId)
         }
         try { if(Build.VERSION.SDK_INT>=26) startForegroundService(serviceIntent) else startService(serviceIntent) }
         catch(e:Exception) { Toast.makeText(this,"Layanan koneksi gagal: ${e.message}",Toast.LENGTH_LONG).show() }
@@ -436,12 +438,26 @@ class MainActivity : Activity() {
         // Pembacaan pesan kini dikelola oleh BluetoothKeepAliveService.
     }
 
-    private fun sendBluetoothMessage(message:String) {
-        if(connectedPeerId==null) {
-            Toast.makeText(this,"Belum terhubung ke perangkat teman",Toast.LENGTH_LONG).show()
-            return
+    private fun sendBluetoothMessage(message:String, peerId:String) {
+        startConnectionKeepAliveService(BluetoothKeepAliveService.ACTION_SEND, text=message, peerId=peerId)
+        Toast.makeText(this,"Pesan disimpan. Akan dikirim otomatis saat Bluetooth tersambung kembali.",Toast.LENGTH_SHORT).show()
+    }
+
+    private fun markPendingMessageSent(peerId:String, message:String) {
+        val history=chats.getOrPut(peerId) { mutableListOf() }
+        val pending="Menunggu koneksi: "+message
+        val index=history.indexOfLast { it==pending }
+        if(index>=0) history[index]="Saya: "+message else history.add("Saya: "+message)
+        saveData()
+        runOnUiThread {
+            if(activeChatId==peerId) {
+                activeChatMessages?.removeAllViews()
+                history.forEach { item -> activeChatMessages?.addView(label(item,14f,Color.WHITE).apply {
+                    setPadding(dp(14),dp(10),dp(14),dp(10)); setBackgroundColor(panel)
+                    layoutParams=LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(8) }
+                }) }
+            }
         }
-        startConnectionKeepAliveService(BluetoothKeepAliveService.ACTION_SEND, text=message)
     }
 
     private fun closeBluetoothConnection() {
@@ -639,12 +655,9 @@ class MainActivity : Activity() {
         composer.addView(Button(this).apply { text="Kirim"; isAllCaps=false; setOnClickListener {
             val msg=input.text.toString().trim()
             if(msg.isNotEmpty()) {
-                if(connectedPeerId!=contact.second) {
-                    Toast.makeText(this@MainActivity,"Hubungkan dulu ke perangkat kontak ini melalui menu Perangkat.",Toast.LENGTH_LONG).show()
-                } else {
-                    sendBluetoothMessage(msg)
-                    input.text.clear()
-                }
+                sendBluetoothMessage(msg,contact.second)
+                appendToInbox(contact.second,"Menunggu koneksi: "+msg)
+                input.text.clear()
             }
         } })
         r.addView(composer)
