@@ -25,6 +25,8 @@ class BluetoothKeepAliveService : Service() {
     @Volatile private var socket: BluetoothSocket? = null
     @Volatile private var peerId: String? = null
     @Volatile private var writer: PrintWriter? = null
+    @Volatile private var serverSocket: android.bluetooth.BluetoothServerSocket? = null
+    @Volatile private var serverRunning = false
     private val uuid = UUID.fromString("8d6f4b20-6c2a-4a7d-9f31-2e5c8a0b7d11")
 
     override fun onCreate() {
@@ -54,6 +56,8 @@ class BluetoothKeepAliveService : Service() {
                 if (!text.isNullOrBlank()) send(text)
             }
             ACTION_STOP -> {
+                serverRunning = false
+                try { serverSocket?.close() } catch (_: Exception) {}
                 closeSocket()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -63,16 +67,35 @@ class BluetoothKeepAliveService : Service() {
         return START_STICKY
     }
 
+    @Suppress("MissingPermission")
+    @Synchronized
     private fun startServer() {
-        if (socket?.isConnected == true) return
+        if (serverRunning) return
+        serverRunning = true
         Thread {
+            var server: android.bluetooth.BluetoothServerSocket? = null
             try {
                 val adapter = BluetoothAdapter.getDefaultAdapter() ?: error("Bluetooth tidak tersedia")
-                val server = adapter.listenUsingRfcommWithServiceRecord("Nexchat", uuid)
-                val accepted = server.accept()
-                server.close()
-                establish(accepted)
-            } catch (e: Exception) { broadcast(EVENT_ERROR, e.message ?: "Koneksi gagal") }
+                server = adapter.listenUsingRfcommWithServiceRecord("Nexchat", uuid)
+                serverSocket = server
+                while (serverRunning && adapter.isEnabled) {
+                    val accepted = server.accept()
+                    if (socket?.isConnected == true) {
+                        try { accepted.close() } catch (_: Exception) {}
+                    } else {
+                        try { establish(accepted) } catch (e: Exception) {
+                            try { accepted.close() } catch (_: Exception) {}
+                            broadcast(EVENT_ERROR, e.message ?: "Koneksi gagal")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                if (serverRunning) broadcast(EVENT_ERROR, e.message ?: "Bluetooth listener berhenti")
+            } finally {
+                try { server?.close() } catch (_: Exception) {}
+                serverSocket = null
+                serverRunning = false
+            }
         }.start()
     }
 
@@ -176,7 +199,12 @@ class BluetoothKeepAliveService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
-    override fun onDestroy() { closeSocket(); super.onDestroy() }
+    override fun onDestroy() {
+        serverRunning = false
+        try { serverSocket?.close() } catch (_: Exception) {}
+        closeSocket()
+        super.onDestroy()
+    }
 
     companion object {
         const val ACTION_SERVER = "id.nexchat.app.SERVER"
