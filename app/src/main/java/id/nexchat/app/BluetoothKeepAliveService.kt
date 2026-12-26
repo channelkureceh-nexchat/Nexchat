@@ -3,50 +3,198 @@ package id.nexchat.app
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.RemoteInput
 import android.app.Service
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothSocket
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.PrintWriter
+import java.util.UUID
 
 class BluetoothKeepAliveService : Service() {
     private val channelId = "nexchat_connection"
+    private val messageChannelId = "nexchat_messages"
+    @Volatile private var socket: BluetoothSocket? = null
+    @Volatile private var peerId: String? = null
+    @Volatile private var writer: PrintWriter? = null
+    private val uuid = UUID.fromString("8d6f4b20-6c2a-4a7d-9f31-2e5c8a0b7d11")
 
     override fun onCreate() {
         super.onCreate()
         if (Build.VERSION.SDK_INT >= 26) {
-            val channel = NotificationChannel(
-                channelId,
-                "Koneksi Nexchat",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply { description = "Menjaga koneksi Bluetooth Nexchat tetap aktif" }
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(NotificationChannel(channelId, "Koneksi Nexchat", NotificationManager.IMPORTANCE_LOW))
+            manager.createNotificationChannel(NotificationChannel(messageChannelId, "Pesan Nexchat", NotificationManager.IMPORTANCE_HIGH))
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        val notification = Notification.Builder(this, channelId)
+        startForeground(7201, Notification.Builder(this, channelId)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle("Nexchat aktif")
             .setContentText("Menjaga koneksi Bluetooth agar pesan tetap diterima.")
-            .setOngoing(true)
-            .build()
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+            .setOngoing(true).build())
+        when (intent?.action) {
+            ACTION_SERVER -> startServer()
+            ACTION_CONNECT -> {
+                val address = intent.getStringExtra(EXTRA_ADDRESS)
+                if (!address.isNullOrBlank()) connect(address)
+            }
+            ACTION_SEND -> send(intent.getStringExtra(EXTRA_TEXT).orEmpty())
+            ACTION_REPLY -> {
+                val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY_REPLY)?.toString()
+                if (!text.isNullOrBlank()) send(text)
+            }
+            ACTION_STOP -> {
+                closeSocket()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
         }
         return START_STICKY
     }
 
+    private fun startServer() {
+        if (socket?.isConnected == true) return
+        Thread {
+            try {
+                val adapter = BluetoothAdapter.getDefaultAdapter() ?: error("Bluetooth tidak tersedia")
+                val server = adapter.listenUsingRfcommWithServiceRecord("Nexchat", uuid)
+                val accepted = server.accept()
+                server.close()
+                establish(accepted)
+            } catch (e: Exception) { broadcast(EVENT_ERROR, e.message ?: "Koneksi gagal") }
+        }.start()
+    }
+
+    @Suppress("MissingPermission")
+    private fun connect(address: String) {
+        if (socket?.isConnected == true) return
+        Thread {
+            try {
+                val adapter = BluetoothAdapter.getDefaultAdapter() ?: error("Bluetooth tidak tersedia")
+                adapter.cancelDiscovery()
+                val device: BluetoothDevice = adapter.getRemoteDevice(address)
+                val client = device.createRfcommSocketToServiceRecord(uuid)
+                client.connect()
+                establish(client)
+            } catch (e: Exception) { broadcast(EVENT_ERROR, e.message ?: "Gagal terhubung") }
+        }.start()
+    }
+
+    private fun establish(connection: BluetoothSocket) {
+        socket = connection
+        val output = PrintWriter(connection.outputStream, true)
+        writer = output
+        output.println("NXID:" + deviceId())
+        val reader = BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8))
+        val identity = reader.readLine() ?: error("Identitas teman tidak diterima")
+        val id = identity.removePrefix("NXID:")
+        if (!identity.startsWith("NXID:") || !id.matches(Regex("^NX-[0-9A-F]{12}$"))) error("Identitas Nexchat teman tidak valid")
+        peerId = id
+        broadcast(EVENT_CONNECTED, id)
+        while (connection.isConnected) {
+            val line = reader.readLine() ?: break
+            storeMessage(id, "Teman: " + line)
+            showMessageNotification(id, line)
+            broadcast(EVENT_MESSAGE, line, id)
+        }
+        closeSocket()
+        broadcast(EVENT_DISCONNECTED, id)
+    }
+
+    private fun send(text: String) {
+        Thread {
+            try {
+                val id = peerId ?: error("Belum terhubung")
+                val clean = text.replace("\n", " ").trim()
+                if (clean.isEmpty()) return@Thread
+                writer?.println(clean) ?: error("Koneksi tidak tersedia")
+                storeMessage(id, "Saya: " + clean)
+                broadcast(EVENT_SENT, clean, id)
+            } catch (e: Exception) { broadcast(EVENT_ERROR, e.message ?: "Pesan gagal dikirim") }
+        }.start()
+    }
+
+    private fun showMessageNotification(id: String, message: String) {
+        val contacts = try { JSONArray(getSharedPreferences("nexchat_local", MODE_PRIVATE).getString("contacts", "[]")) } catch (_: Exception) { JSONArray() }
+        var name = id
+        for (i in 0 until contacts.length()) {
+            val item = contacts.optJSONObject(i) ?: continue
+            if (item.optString("id") == id) { name = item.optString("name", id); break }
+        }
+        val replyIntent = Intent(this, NexchatReplyReceiver::class.java).putExtra(EXTRA_PEER, id)
+        val replyPending = PendingIntent.getBroadcast(this, id.hashCode(), replyIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+        val remoteInput = RemoteInput.Builder(KEY_REPLY).setLabel("Balas pesan…").build()
+        val replyAction = Notification.Action.Builder(android.R.drawable.ic_menu_send, "Balas", replyPending)
+            .addRemoteInput(remoteInput).setAllowGeneratedReplies(true).build()
+        val openIntent = Intent(this, MainActivity::class.java).putExtra("open_chat_id", id).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val openPending = PendingIntent.getActivity(this, id.hashCode(), openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val notification = Notification.Builder(this, messageChannelId)
+            .setSmallIcon(android.R.drawable.sym_action_chat).setContentTitle(name).setContentText(message)
+            .setContentIntent(openPending).setAutoCancel(true).addAction(replyAction).build()
+        getSystemService(NotificationManager::class.java).notify(id.hashCode(), notification)
+    }
+
+    private fun storeMessage(id: String, message: String) {
+        try {
+            val prefs = getSharedPreferences("nexchat_local", MODE_PRIVATE)
+            val root = JSONObject(prefs.getString("chats", "{}") ?: "{}")
+            val list = root.optJSONArray(id) ?: JSONArray()
+            list.put(message)
+            root.put(id, list)
+            prefs.edit().putString("chats", root.toString()).apply()
+        } catch (_: Exception) {}
+    }
+
+    private fun deviceId(): String {
+        val prefs = getSharedPreferences("nexchat_local", MODE_PRIVATE)
+        var id = prefs.getString("device_id", null)
+        if (id.isNullOrBlank()) {
+            id = "NX-" + UUID.randomUUID().toString().replace("-", "").take(12).uppercase()
+            prefs.edit().putString("device_id", id).apply()
+        }
+        return id
+    }
+
+    private fun broadcast(event: String, value: String, id: String? = null) {
+        sendBroadcast(Intent(ACTION_EVENT).setPackage(packageName).putExtra(EXTRA_EVENT, event).putExtra(EXTRA_VALUE, value).putExtra(EXTRA_PEER, id))
+    }
+
+    private fun closeSocket() {
+        try { socket?.close() } catch (_: Exception) {}
+        socket = null; writer = null; peerId = null
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
+    override fun onDestroy() { closeSocket(); super.onDestroy() }
 
     companion object {
-        const val ACTION_STOP = "id.nexchat.app.STOP_KEEP_ALIVE"
-        private const val NOTIFICATION_ID = 7201
+        const val ACTION_SERVER = "id.nexchat.app.SERVER"
+        const val ACTION_CONNECT = "id.nexchat.app.CONNECT"
+        const val ACTION_SEND = "id.nexchat.app.SEND"
+        const val ACTION_REPLY = "id.nexchat.app.REPLY"
+        const val ACTION_STOP = "id.nexchat.app.STOP"
+        const val ACTION_EVENT = "id.nexchat.app.EVENT"
+        const val EXTRA_ADDRESS = "address"
+        const val EXTRA_TEXT = "text"
+        const val EXTRA_EVENT = "event"
+        const val EXTRA_VALUE = "value"
+        const val EXTRA_PEER = "peer"
+        const val KEY_REPLY = "nexchat_reply"
+        const val EVENT_CONNECTED = "connected"
+        const val EVENT_MESSAGE = "message"
+        const val EVENT_SENT = "sent"
+        const val EVENT_DISCONNECTED = "disconnected"
+        const val EVENT_ERROR = "error"
     }
 }
