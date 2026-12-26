@@ -189,7 +189,6 @@ class BluetoothKeepAliveService : Service() {
                         if (adapter != null && adapter.isEnabled && socket?.isConnected != true && !connecting) {
                             val prefs = getSharedPreferences("nexchat_local", MODE_PRIVATE)
                             val known = JSONObject(prefs.getString("known_peer_addresses", "{}") ?: "{}")
-                            val localAddress = adapter.address ?: ""
                             val iterator = known.keys()
                             var started = false
                             while (iterator.hasNext() && !started) {
@@ -197,7 +196,7 @@ class BluetoothKeepAliveService : Service() {
                                 val address = known.optString(id)
                                 if (address.isBlank()) continue
                                 // Only the device with the lexicographically lower Bluetooth address initiates.
-                                if (localAddress.isNotBlank() && localAddress.compareTo(address, ignoreCase = true) > 0) continue
+                                if (deviceId().compareTo(id, ignoreCase = true) > 0) continue
                                 val bonded = try { adapter.bondedDevices.any { it.address.equals(address, true) } } catch (_: Exception) { false }
                                 if (bonded) {
                                     connect(address)
