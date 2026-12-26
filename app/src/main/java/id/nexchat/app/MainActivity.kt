@@ -332,7 +332,7 @@ class MainActivity : Activity() {
         nearbyReceiver=null
     }
 
-    @Suppress("DEPRECATION")
+    @Suppress("DEPRECATION", "MissingPermission")
     private fun startNearbyScan() {
         stopNearbyScan()
         val adapter=BluetoothAdapter.getDefaultAdapter()
@@ -349,56 +349,52 @@ class MainActivity : Activity() {
                 return
             }
             list?.removeAllViews()
-            list?.addView(label("Perangkat yang pernah dipasangkan",13f,accent,true).apply { setPadding(0,dp(8),0,dp(6)) })
-            val found=mutableSetOf<String>()
-            try {
-                adapter.bondedDevices.forEach { paired ->
-                    val address=paired.address ?: return@forEach
-                    found.add(address)
-                    val pairedName=try { paired.name ?: "Perangkat tersimpan Bluetooth" } catch (_:SecurityException) { "Perangkat Bluetooth" }
-                    list?.addView(label("$pairedName\\n$address\\nKetuk untuk terhubung",14f,Color.WHITE).apply {
+            list?.addView(label("Mencari perangkat yang menyediakan layanan Nexchat…",13f,accent,true).apply { setPadding(0,dp(8),0,dp(6)) })
+            val shown=mutableSetOf<String>()
+            fun showIfNexchat(device:BluetoothDevice?) {
+                device ?: return
+                val address=device.address ?: return
+                val supportsNexchat=try { device.uuids?.any { it.uuid == bluetoothUuid } == true } catch (_:Exception) { false }
+                if(supportsNexchat && shown.add(address)) {
+                    val deviceName=try { device.name ?: "Perangkat Nexchat" } catch (_:SecurityException) { "Perangkat Nexchat" }
+                    list?.addView(label("$deviceName\nPerangkat Nexchat tersedia\nKetuk untuk menghubungkan",14f,Color.WHITE).apply {
                         setPadding(dp(12),dp(12),dp(12),dp(12)); setBackgroundColor(panel)
-                        setOnClickListener { connectBluetoothDevice(paired) }
+                        setOnClickListener { connectBluetoothDevice(device) }
                     })
                 }
-            } catch (_:SecurityException) {}
-            list?.addView(label("Mencari perangkat baru… Pastikan HP teman membuka mode tunggu koneksi dan mengizinkan perangkat terlihat.",13f,muted).apply { setPadding(0,dp(12),0,dp(8)) })
+            }
             val receiver=object:BroadcastReceiver() {
                 override fun onReceive(context:Context?, intent:Intent?) {
                     when(intent?.action) {
                         BluetoothDevice.ACTION_FOUND -> {
                             val device=if(Build.VERSION.SDK_INT>=33) intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE,BluetoothDevice::class.java)
                                 else intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
-                            device?.let {
-                                val address=it.address ?: return
-                                if(found.add(address)) {
-                                    val name=try { it.name ?: "Perangkat tanpa nama" } catch (_:SecurityException) { "Perangkat Bluetooth" }
-                                    val foundDevice=it
-                                    list?.addView(label("$name\n$address\nKetuk untuk terhubung",14f,Color.WHITE).apply {
-                                        setPadding(dp(12),dp(12),dp(12),dp(12)); setBackgroundColor(panel)
-                                        setOnClickListener { connectBluetoothDevice(foundDevice) }
-                                    },0)
-                                }
-                            }
+                            device?.fetchUuidsWithSdp()
+                        }
+                        BluetoothDevice.ACTION_UUID -> {
+                            val device=if(Build.VERSION.SDK_INT>=33) intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE,BluetoothDevice::class.java)
+                                else intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                            showIfNexchat(device)
                         }
                         BluetoothAdapter.ACTION_DISCOVERY_FINISHED ->
-                            list?.addView(label("Pencarian selesai. Perangkat yang ditemukan belum terhubung.",12f,muted).apply { setPadding(0,dp(12),0,dp(8)) })
+                            list?.addView(label(if(shown.isEmpty()) "Tidak ditemukan perangkat dengan layanan Nexchat. Pastikan Nexchat terbuka di HP teman." else "Pencarian selesai.",12f,muted).apply { setPadding(0,dp(12),0,dp(8)) })
                     }
                 }
             }
             val filter=android.content.IntentFilter().apply {
                 addAction(BluetoothDevice.ACTION_FOUND)
+                addAction(BluetoothDevice.ACTION_UUID)
                 addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
             }
             if(Build.VERSION.SDK_INT>=33) registerReceiver(receiver,filter,Context.RECEIVER_NOT_EXPORTED)
             else registerReceiver(receiver,filter)
             nearbyReceiver=receiver
+            try { adapter.bondedDevices.forEach { it.fetchUuidsWithSdp() } } catch (_:Exception) {}
             if(!adapter.startDiscovery()) Toast.makeText(this,"Bluetooth tidak dapat memulai pencarian",Toast.LENGTH_SHORT).show()
         } catch (_:SecurityException) {
             Toast.makeText(this,"Izin Bluetooth belum tersedia",Toast.LENGTH_LONG).show()
         }
     }
-
 
     private fun appendNearbyMessage(message:String) {
         runOnUiThread { nearbyMessages?.addView(label(message,14f,Color.WHITE).apply { setPadding(dp(10),dp(8),dp(10),dp(8)); setBackgroundColor(panel) }) }
