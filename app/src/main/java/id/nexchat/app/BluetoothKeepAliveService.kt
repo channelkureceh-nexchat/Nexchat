@@ -396,7 +396,7 @@ class BluetoothKeepAliveService : Service() {
             .setSmallIcon(android.R.drawable.sym_action_chat)
             .setContentTitle(name).setContentText(latest).setStyle(style)
             .setContentIntent(openPending).setAutoCancel(false)
-            .setOnlyAlertOnce(true).setSilent(silent).addAction(replyAction).build()
+            .setOnlyAlertOnce(true).setSound(if (silent) null else android.provider.Settings.System.DEFAULT_NOTIFICATION_URI).addAction(replyAction).build()
         getSystemService(NotificationManager::class.java).notify(id.hashCode(), notification)
     }
 
