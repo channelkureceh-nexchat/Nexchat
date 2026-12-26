@@ -257,7 +257,6 @@ class BluetoothKeepAliveService : Service() {
                             val messageId = packet.optString("id")
                             val deliveredText = acknowledgeOutgoingMessage(id, messageId)
                             if (deliveredText != null) {
-                                storeMessage(id, "Saya: " + deliveredText)
                                 broadcast(EVENT_SENT, deliveredText, id)
                             }
                         }
