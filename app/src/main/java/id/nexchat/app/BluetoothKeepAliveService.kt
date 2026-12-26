@@ -27,6 +27,7 @@ class BluetoothKeepAliveService : Service() {
     @Volatile private var writer: PrintWriter? = null
     @Volatile private var serverSocket: android.bluetooth.BluetoothServerSocket? = null
     @Volatile private var serverRunning = false
+    @Volatile private var connecting = false
     private val uuid = UUID.fromString("8d6f4b20-6c2a-4a7d-9f31-2e5c8a0b7d11")
 
     override fun onCreate() {
@@ -79,14 +80,21 @@ class BluetoothKeepAliveService : Service() {
                 server = adapter.listenUsingRfcommWithServiceRecord("Nexchat", uuid)
                 serverSocket = server
                 while (serverRunning && adapter.isEnabled) {
-                    val accepted = server.accept()
-                    if (socket?.isConnected == true) {
-                        try { accepted.close() } catch (_: Exception) {}
-                    } else {
-                        try { establish(accepted) } catch (e: Exception) {
+                    try {
+                        val accepted = server.accept()
+                        if (socket?.isConnected == true || connecting) {
                             try { accepted.close() } catch (_: Exception) {}
-                            broadcast(EVENT_ERROR, e.message ?: "Koneksi gagal")
+                        } else {
+                            try { establish(accepted) } catch (e: Exception) {
+                                closeSocket(accepted)
+                                broadcast(EVENT_ERROR, e.message ?: "Koneksi gagal")
+                            }
                         }
+                    } catch (e: Exception) {
+                        if (serverRunning && adapter.isEnabled) {
+                            broadcast(EVENT_ERROR, e.message ?: "Menunggu koneksi ulang…")
+                            try { Thread.sleep(700) } catch (_: InterruptedException) { break }
+                        } else break
                     }
                 }
             } catch (e: Exception) {
@@ -100,39 +108,63 @@ class BluetoothKeepAliveService : Service() {
     }
 
     @Suppress("MissingPermission")
+    @Synchronized
     private fun connect(address: String) {
-        if (socket?.isConnected == true) return
+        if (socket?.isConnected == true || connecting) return
+        connecting = true
         Thread {
             try {
                 val adapter = BluetoothAdapter.getDefaultAdapter() ?: error("Bluetooth tidak tersedia")
-                adapter.cancelDiscovery()
                 val device: BluetoothDevice = adapter.getRemoteDevice(address)
-                val client = device.createRfcommSocketToServiceRecord(uuid)
-                client.connect()
-                establish(client)
-            } catch (e: Exception) { broadcast(EVENT_ERROR, e.message ?: "Gagal terhubung") }
+                var lastError: Exception? = null
+                for (attempt in 1..3) {
+                    var client: BluetoothSocket? = null
+                    try {
+                        adapter.cancelDiscovery()
+                        client = device.createRfcommSocketToServiceRecord(uuid)
+                        client.connect()
+                        establish(client)
+                        return@Thread
+                    } catch (e: Exception) {
+                        lastError = e
+                        closeSocket(client)
+                        if (attempt < 3) {
+                            broadcast(EVENT_ERROR, "Koneksi gagal, mencoba ulang ($attempt/3)…")
+                            try { Thread.sleep(1200) } catch (_: InterruptedException) { break }
+                        }
+                    }
+                }
+                broadcast(EVENT_ERROR, lastError?.message ?: "Gagal terhubung setelah 3 percobaan")
+            } finally {
+                connecting = false
+            }
         }.start()
     }
 
     private fun establish(connection: BluetoothSocket) {
         socket = connection
-        val output = PrintWriter(connection.outputStream, true)
-        writer = output
-        output.println("NXID:" + deviceId())
-        val reader = BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8))
-        val identity = reader.readLine() ?: error("Identitas teman tidak diterima")
-        val id = identity.removePrefix("NXID:")
-        if (!identity.startsWith("NXID:") || !id.matches(Regex("^NX-[0-9A-F]{12}$"))) error("Identitas Nexchat teman tidak valid")
-        peerId = id
-        broadcast(EVENT_CONNECTED, id)
-        while (connection.isConnected) {
-            val line = reader.readLine() ?: break
-            storeMessage(id, "Teman: " + line)
-            showMessageNotification(id, line)
-            broadcast(EVENT_MESSAGE, line, id)
+        var connectedId: String? = null
+        try {
+            val output = PrintWriter(connection.outputStream, true)
+            writer = output
+            output.println("NXID:" + deviceId())
+            val reader = BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8))
+            val identity = reader.readLine() ?: error("Identitas teman tidak diterima")
+            val id = identity.removePrefix("NXID:")
+            if (!identity.startsWith("NXID:") || !id.matches(Regex("^NX-[0-9A-F]{12}$"))) error("Identitas Nexchat teman tidak valid")
+            peerId = id
+            connectedId = id
+            broadcast(EVENT_CONNECTED, id)
+            while (connection.isConnected) {
+                val line = reader.readLine() ?: break
+                storeMessage(id, "Teman: " + line)
+                showMessageNotification(id, line)
+                broadcast(EVENT_MESSAGE, line, id)
+            }
+        } finally {
+            closeSocket(connection)
+            if (connectedId != null) broadcast(EVENT_DISCONNECTED, connectedId)
         }
-        closeSocket()
-        broadcast(EVENT_DISCONNECTED, id)
     }
 
     private fun send(text: String) {
@@ -193,8 +225,13 @@ class BluetoothKeepAliveService : Service() {
         sendBroadcast(Intent(ACTION_EVENT).setPackage(packageName).putExtra(EXTRA_EVENT, event).putExtra(EXTRA_VALUE, value).putExtra(EXTRA_PEER, id))
     }
 
-    private fun closeSocket() {
-        try { socket?.close() } catch (_: Exception) {}
+    private fun closeSocket(expected: BluetoothSocket? = null) {
+        val current = socket
+        if (expected != null && current !== expected) {
+            try { expected.close() } catch (_: Exception) {}
+            return
+        }
+        try { current?.close() } catch (_: Exception) {}
         socket = null; writer = null; peerId = null
     }
 
