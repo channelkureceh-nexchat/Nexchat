@@ -11,6 +11,9 @@ class NexchatReplyReceiver : BroadcastReceiver() {
         val results = RemoteInput.getResultsFromIntent(intent) ?: return
         val service = Intent(context, BluetoothKeepAliveService::class.java).apply {
             action = BluetoothKeepAliveService.ACTION_REPLY
+            intent.getStringExtra(BluetoothKeepAliveService.EXTRA_PEER)?.let {
+                putExtra(BluetoothKeepAliveService.EXTRA_PEER, it)
+            }
             RemoteInput.addResultsToIntent(
                 arrayOf(RemoteInput.Builder(BluetoothKeepAliveService.KEY_REPLY).build()),
                 this,
