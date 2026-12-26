@@ -215,15 +215,29 @@ class MainActivity : Activity() {
     private fun addContact() {
         val form=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(8),dp(20),0) }
         val name=EditText(this).apply { hint="Nama kontak" }
-        val id=EditText(this).apply { hint="ID / kode kontak" }
+        val id=EditText(this).apply { hint="ID Nexchat (contoh: NX-1A2B3C4D5E6F);"; setSingleLine(true) }
         form.addView(name); form.addView(id)
         AlertDialog.Builder(this).setTitle("Tambah kontak").setView(form)
             .setNegativeButton("Batal",null)
             .setPositiveButton("Simpan") { _,_ ->
-                val n=name.text.toString().trim(); val code=id.text.toString().trim()
-                if(n.isEmpty() || code.isEmpty()) Toast.makeText(this,"Nama dan ID wajib diisi",Toast.LENGTH_SHORT).show()
-                else if(contacts.any { it.second.equals(code,true) }) Toast.makeText(this,"ID sudah terdaftar",Toast.LENGTH_SHORT).show()
-                else { contacts.add(Pair(n,code)); saveData(); showContacts() }
+                val n=name.text.toString().trim()
+                val code=id.text.toString().trim().uppercase()
+                val ownId=createNexchatDeviceId()
+                when {
+                    n.isEmpty() || code.isEmpty() ->
+                        Toast.makeText(this,"Nama dan ID wajib diisi",Toast.LENGTH_SHORT).show()
+                    !code.matches(Regex("^NX-[0-9A-F]{12}$")) ->
+                        Toast.makeText(this,"Format ID salah. Contoh: NX-1A2B3C4D5E6F",Toast.LENGTH_LONG).show()
+                    code==ownId ->
+                        Toast.makeText(this,"Kamu tidak bisa menambahkan ID perangkat sendiri",Toast.LENGTH_LONG).show()
+                    contacts.any { it.second.equals(code,true) } ->
+                        Toast.makeText(this,"ID sudah terdaftar",Toast.LENGTH_SHORT).show()
+                    else -> {
+                        contacts.add(Pair(n,code))
+                        saveData()
+                        showContacts()
+                    }
+                }
             }.show()
     }
 
