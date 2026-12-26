@@ -137,10 +137,16 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         appInForeground=true
+        if(!serviceEventsRegistered) {
+            val filter=android.content.IntentFilter(BluetoothKeepAliveService.ACTION_EVENT)
+            if(Build.VERSION.SDK_INT>=33) registerReceiver(serviceEvents,filter,Context.RECEIVER_NOT_EXPORTED) else registerReceiver(serviceEvents,filter)
+            serviceEventsRegistered=true
+        }
     }
 
     override fun onPause() {
         appInForeground=false
+        if(serviceEventsRegistered) { try { unregisterReceiver(serviceEvents) } catch (_:Exception) {}; serviceEventsRegistered=false }
         super.onPause()
     }
 
