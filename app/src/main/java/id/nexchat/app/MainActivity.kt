@@ -40,7 +40,7 @@ class MainActivity : Activity() {
         val r=root().apply { gravity=Gravity.CENTER; setPadding(dp(28),dp(32),dp(28),dp(32)) }
         r.addView(label("N",42f,bg,true).apply { gravity=Gravity.CENTER; setBackgroundColor(accent); layoutParams=LinearLayout.LayoutParams(dp(76),dp(76)).apply { gravity=Gravity.CENTER; bottomMargin=dp(24) } })
         r.addView(label("Nexchat",30f,Color.WHITE,true).apply { gravity=Gravity.CENTER })
-        r.addView(label("Tetap terhubung, bahkan tanpa internet.",15f,muted).apply { gravity=Gravity.CENTER; setPadding(0,dp(10),0,dp(30) })
+        r.addView(label("Tetap terhubung, bahkan tanpa internet.",15f,muted).apply { gravity=Gravity.CENTER; setPadding(0,dp(10),0,dp(30)) })
         r.addView(Button(this).apply { text="Mulai"; isAllCaps=false; setOnClickListener { showHome() } })
         setContentView(r)
     }
