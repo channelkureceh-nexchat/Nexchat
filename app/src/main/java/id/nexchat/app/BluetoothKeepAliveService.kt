@@ -79,7 +79,12 @@ class BluetoothKeepAliveService : Service() {
             ACTION_SEND -> send(intent.getStringExtra(EXTRA_PEER) ?: peerId, intent.getStringExtra(EXTRA_TEXT).orEmpty())
             ACTION_REPLY -> {
                 val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(KEY_REPLY)?.toString()
-                if (!text.isNullOrBlank()) send(intent.getStringExtra(EXTRA_PEER) ?: peerId, text)
+                val targetPeer = intent.getStringExtra(EXTRA_PEER) ?: peerId
+                if (!text.isNullOrBlank()) {
+                    send(targetPeer, text)
+                    // Refresh the notification action after each inline reply so it can be used again.
+                    if (!targetPeer.isNullOrBlank()) showMessageNotification(targetPeer, "Balasan dikirim")
+                }
             }
             ACTION_STOP -> {
                 serverRunning = false
