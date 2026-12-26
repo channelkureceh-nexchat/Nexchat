@@ -46,6 +46,9 @@ class MainActivity : Activity() {
     private var nearbyStatus: TextView? = null
     private var nearbyMessages: LinearLayout? = null
     private var pendingServerStart = false
+    @Volatile private var connectedPeerId: String? = null
+    private var activeChatId: String? = null
+    private var activeChatMessages: LinearLayout? = null
 
     private fun dp(v:Int) = (v * resources.displayMetrics.density).toInt()
     private fun label(s:String, size:Float=16f, color:Int=Color.WHITE, bold:Boolean=false) =
@@ -53,7 +56,7 @@ class MainActivity : Activity() {
     private fun root() = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setBackgroundColor(bg) }
     private fun header(title:String, back:Boolean=false): LinearLayout {
         val h=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(dp(20),dp(18),dp(20),dp(18)) }
-        if(back) h.addView(label("‹",34f,accent,true).apply { setPadding(0,0,dp(16),0); setOnClickListener { inChat=false; showContacts() } })
+        if(back) h.addView(label("‹",34f,accent,true).apply { setPadding(0,0,dp(16),0); setOnClickListener { inChat=false; activeChatId=null; activeChatMessages=null; showContacts() } })
         h.addView(label(title,23f,Color.WHITE,true))
         return h
     }
@@ -335,13 +338,37 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    private fun appendToInbox(peerId:String, message:String) {
+        chats.getOrPut(peerId) { mutableListOf() }.add(message)
+        saveData()
+        runOnUiThread {
+            if(activeChatId==peerId) activeChatMessages?.addView(label(message,14f,Color.WHITE).apply {
+                setPadding(dp(14),dp(10),dp(14),dp(10)); setBackgroundColor(panel)
+                layoutParams=LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(8) }
+            })
+        }
+    }
+
     private fun listenBluetoothMessages(socket:BluetoothSocket) {
         Thread {
             try {
+                val writer=PrintWriter(socket.outputStream, true)
+                writer.println("NXID:"+createNexchatDeviceId())
                 val reader=BufferedReader(InputStreamReader(socket.inputStream, Charsets.UTF_8))
-                while(socket.isConnected) { val line=reader.readLine() ?: break; appendNearbyMessage("Teman: " + line) }
-            } catch(_:Exception) { }
-            runOnUiThread { nearbyStatus?.text="Koneksi terputus" }
+                val identity=reader.readLine() ?: throw IllegalStateException("Identitas teman tidak diterima")
+                val peerId=identity.removePrefix("NXID:")
+                if(!identity.startsWith("NXID:") || !peerId.matches(Regex("^NX-[0-9A-F]{12}$"))) throw IllegalStateException("Identitas Nexchat teman tidak valid")
+                connectedPeerId=peerId
+                runOnUiThread { nearbyStatus?.text="Terhubung dengan ID $peerId" }
+                while(socket.isConnected) {
+                    val line=reader.readLine() ?: break
+                    appendToInbox(peerId,"Teman: "+line)
+                    appendNearbyMessage("Teman: "+line)
+                }
+            } catch(e:Exception) {
+                runOnUiThread { nearbyStatus?.text="Koneksi terputus: "+(e.message ?: "koneksi berakhir") }
+            }
+            connectedPeerId=null
         }.start()
     }
 
@@ -349,8 +376,10 @@ class MainActivity : Activity() {
         Thread {
             try {
                 val socket=chatSocket ?: throw IllegalStateException("Belum terhubung")
+                val peerId=connectedPeerId ?: throw IllegalStateException("Identitas teman belum dikenali")
                 PrintWriter(socket.outputStream, true).println(message.replace("\n"," "))
-                appendNearbyMessage("Saya: " + message)
+                appendToInbox(peerId,"Saya: "+message)
+                appendNearbyMessage("Saya: "+message)
             } catch(e:Exception) { runOnUiThread { Toast.makeText(this,"Pesan gagal dikirim: " + (e.message ?: "tidak terhubung"),Toast.LENGTH_LONG).show() } }
         }.start()
     }
@@ -479,8 +508,9 @@ class MainActivity : Activity() {
     private fun openChat(contact:Pair<String,String>) {
         inChat=true
         val r=root()
+        activeChatId=contact.second
         r.addView(header(contact.first,true))
-        r.addView(label("ID: "+contact.second+"  •  Chat lokal (demo)",12f,muted).apply { setPadding(dp(20),0,dp(20),dp(10)) })
+        r.addView(label("ID: "+contact.second+"  •  Kotak masuk Nexchat",12f,muted).apply { setPadding(dp(20),0,dp(20),dp(10)) })
         val scroll=ScrollView(this)
         val messages=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(10),dp(16),dp(10)) }
         fun refresh() {
@@ -490,13 +520,21 @@ class MainActivity : Activity() {
             else history.forEach { msg -> messages.addView(label(msg,14f,Color.WHITE).apply { setPadding(dp(14),dp(10),dp(14),dp(10)); setBackgroundColor(panel); layoutParams=LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(8) } }) }
         }
         refresh(); scroll.addView(messages)
+        activeChatMessages=messages
         r.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         val composer=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL; setPadding(dp(8),dp(6),dp(8),dp(6)); setBackgroundColor(panel) }
         val input=EditText(this).apply { hint="Tulis pesan..."; setHintTextColor(muted); setTextColor(Color.WHITE); setSingleLine(true); layoutParams=LinearLayout.LayoutParams(0,-2,1f) }
         composer.addView(input)
         composer.addView(Button(this).apply { text="Kirim"; isAllCaps=false; setOnClickListener {
             val msg=input.text.toString().trim()
-            if(msg.isNotEmpty()) { chats.getOrPut(contact.second){ mutableListOf() }.add(msg); saveData(); input.text.clear(); refresh(); scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
+            if(msg.isNotEmpty()) {
+                if(connectedPeerId!=contact.second || chatSocket?.isConnected!=true) {
+                    Toast.makeText(this,"Hubungkan dulu ke perangkat kontak ini melalui menu Perangkat.",Toast.LENGTH_LONG).show()
+                } else {
+                    sendBluetoothMessage(msg)
+                    input.text.clear()
+                }
+            }
         } })
         r.addView(composer)
         setContentView(r)
@@ -509,6 +547,6 @@ class MainActivity : Activity() {
     }
 
     override fun onBackPressed() {
-        if(inChat) { inChat=false; showContacts() } else showHome()
+        if(inChat) { inChat=false; activeChatId=null; activeChatMessages=null; showContacts() } else showHome()
     }
 }
