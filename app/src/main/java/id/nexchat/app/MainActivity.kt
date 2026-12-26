@@ -44,8 +44,6 @@ class MainActivity : Activity() {
     private var nearbyReceiver: BroadcastReceiver? = null
     private var nearbyAdapter: BluetoothAdapter? = null
     private var nearbyList: LinearLayout? = null
-    @Volatile private var chatSocket: BluetoothSocket? = null
-    private var serverSocket: BluetoothServerSocket? = null
     private val bluetoothUuid = UUID.fromString("8d6f4b20-6c2a-4a7d-9f31-2e5c8a0b7d11")
     private var nearbyStatus: TextView? = null
     private var nearbyMessages: LinearLayout? = null
@@ -217,17 +215,18 @@ class MainActivity : Activity() {
         return id
     }
 
-    private fun startConnectionKeepAliveService() {
-        val serviceIntent=Intent(this,BluetoothKeepAliveService::class.java)
-        try {
-            if(Build.VERSION.SDK_INT>=26) startForegroundService(serviceIntent) else startService(serviceIntent)
-        } catch(e:Exception) {
-            Toast.makeText(this,"Layanan koneksi latar belakang gagal dimulai: ${e.message}",Toast.LENGTH_LONG).show()
+    private fun startConnectionKeepAliveService(action:String, address:String?=null, text:String?=null) {
+        val serviceIntent=Intent(this,BluetoothKeepAliveService::class.java).apply {
+            this.action=action
+            if(address!=null) putExtra(BluetoothKeepAliveService.EXTRA_ADDRESS,address)
+            if(text!=null) putExtra(BluetoothKeepAliveService.EXTRA_TEXT,text)
         }
+        try { if(Build.VERSION.SDK_INT>=26) startForegroundService(serviceIntent) else startService(serviceIntent) }
+        catch(e:Exception) { Toast.makeText(this,"Layanan koneksi gagal: ${e.message}",Toast.LENGTH_LONG).show() }
     }
 
     private fun stopConnectionKeepAliveService() {
-        try { stopService(Intent(this,BluetoothKeepAliveService::class.java)) } catch (_:Exception) {}
+        try { startService(Intent(this,BluetoothKeepAliveService::class.java).setAction(BluetoothKeepAliveService.ACTION_STOP)) } catch (_:Exception) {}
     }
 
     private fun showNearbyDevices() {
@@ -383,54 +382,20 @@ class MainActivity : Activity() {
         if(Build.VERSION.SDK_INT>=31) {
             val needed=arrayOf(Manifest.permission.BLUETOOTH_CONNECT,Manifest.permission.BLUETOOTH_ADVERTISE)
             val missing=needed.filter { checkSelfPermission(it)!=PackageManager.PERMISSION_GRANTED }
-            if(missing.isNotEmpty()) {
-                pendingServerStart=true
-                requestPermissions(missing.toTypedArray(),4102)
-                return
-            }
+            if(missing.isNotEmpty()) { pendingServerStart=true; requestPermissions(missing.toTypedArray(),4102); return }
         }
-        startConnectionKeepAliveService()
-        Thread {
-            try {
-                val adapter=BluetoothAdapter.getDefaultAdapter() ?: throw IllegalStateException("Bluetooth tidak tersedia")
-                if(!adapter.isEnabled) {
-                    runOnUiThread {
-                        nearbyStatus?.text="Aktifkan Bluetooth, lalu tekan tombol tunggu koneksi lagi."
-                        startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
-                    }
-                    return@Thread
-                }
-                runOnUiThread {
-                    nearbyStatus?.text="Meminta izin agar HP ini terlihat oleh teman…"
-                    startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION,300))
-                }
-                serverSocket=adapter.listenUsingRfcommWithServiceRecord("Nexchat",bluetoothUuid)
-                runOnUiThread { nearbyStatus?.text="Menunggu koneksi dari teman…" }
-                val accepted=serverSocket!!.accept()
-                chatSocket=accepted
-                serverSocket?.close(); serverSocket=null
-                runOnUiThread { nearbyStatus?.text="Terhubung dengan " + (accepted.remoteDevice.name ?: "perangkat Nexchat") }
-                appendNearbyMessage("Koneksi Bluetooth berhasil dibuat.")
-                listenBluetoothMessages(accepted)
-            } catch(e:Exception) { stopConnectionKeepAliveService(); runOnUiThread { nearbyStatus?.text="Koneksi gagal: " + (e.message ?: "coba lagi") } }
-        }.start()
+        val adapter=BluetoothAdapter.getDefaultAdapter()
+        if(adapter==null) { nearbyStatus?.text="Bluetooth tidak tersedia"; return }
+        if(!adapter.isEnabled) { startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)); return }
+        nearbyStatus?.text="Izinkan HP ini terlihat, lalu Nexchat menunggu koneksi."
+        startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION,300))
+        startConnectionKeepAliveService(BluetoothKeepAliveService.ACTION_SERVER)
     }
 
     @Suppress("MissingPermission")
     private fun connectBluetoothDevice(device:BluetoothDevice) {
-        startConnectionKeepAliveService()
-        Thread {
-            try {
-                nearbyAdapter?.cancelDiscovery()
-                runOnUiThread { nearbyStatus?.text="Menghubungkan ke " + (device.name ?: "perangkat") + "…" }
-                val socket=device.createRfcommSocketToServiceRecord(bluetoothUuid)
-                socket.connect()
-                chatSocket=socket
-                runOnUiThread { nearbyStatus?.text="Terhubung dengan " + (device.name ?: "perangkat Nexchat") }
-                appendNearbyMessage("Koneksi Bluetooth berhasil dibuat.")
-                listenBluetoothMessages(socket)
-            } catch(e:Exception) { stopConnectionKeepAliveService(); runOnUiThread { nearbyStatus?.text="Gagal terhubung. Pastikan teman membuka mode tunggu koneksi." } }
-        }.start()
+        startConnectionKeepAliveService(BluetoothKeepAliveService.ACTION_CONNECT, device.address)
+        nearbyStatus?.text="Menghubungkan ke perangkat Bluetooth…"
     }
 
     private fun appendToInbox(peerId:String, message:String) {
@@ -445,49 +410,20 @@ class MainActivity : Activity() {
     }
 
     private fun listenBluetoothMessages(socket:BluetoothSocket) {
-        Thread {
-            try {
-                val writer=PrintWriter(socket.outputStream, true)
-                writer.println("NXID:"+createNexchatDeviceId())
-                val reader=BufferedReader(InputStreamReader(socket.inputStream, Charsets.UTF_8))
-                val identity=reader.readLine() ?: throw IllegalStateException("Identitas teman tidak diterima")
-                val peerId=identity.removePrefix("NXID:")
-                if(!identity.startsWith("NXID:") || !peerId.matches(Regex("^NX-[0-9A-F]{12}$"))) throw IllegalStateException("Identitas Nexchat teman tidak valid")
-                connectedPeerId=peerId
-                runOnUiThread { nearbyStatus?.text="Terhubung dengan ID $peerId" }
-                runOnUiThread { suggestSaveContact(peerId,socket.remoteDevice.name) }
-                while(socket.isConnected) {
-                    val line=reader.readLine() ?: break
-                    appendToInbox(peerId,"Teman: "+line)
-                    runOnUiThread { showMessageNotification(peerId,line) }
-                    appendNearbyMessage("Teman: "+line)
-                }
-            } catch(e:Exception) {
-                runOnUiThread { nearbyStatus?.text="Koneksi terputus: "+(e.message ?: "koneksi berakhir") }
-            }
-            connectedPeerId=null
-            stopConnectionKeepAliveService()
-        }.start()
+        // Pembacaan pesan kini dikelola oleh BluetoothKeepAliveService.
     }
 
     private fun sendBluetoothMessage(message:String) {
-        Thread {
-            try {
-                val socket=chatSocket ?: throw IllegalStateException("Belum terhubung")
-                val peerId=connectedPeerId ?: throw IllegalStateException("Identitas teman belum dikenali")
-                PrintWriter(socket.outputStream, true).println(message.replace("\n"," "))
-                appendToInbox(peerId,"Saya: "+message)
-                appendNearbyMessage("Saya: "+message)
-            } catch(e:Exception) { runOnUiThread { Toast.makeText(this,"Pesan gagal dikirim: " + (e.message ?: "tidak terhubung"),Toast.LENGTH_LONG).show() } }
-        }.start()
+        if(connectedPeerId==null) {
+            Toast.makeText(this,"Belum terhubung ke perangkat teman",Toast.LENGTH_LONG).show()
+            return
+        }
+        startConnectionKeepAliveService(BluetoothKeepAliveService.ACTION_SEND, text=message)
     }
 
     private fun closeBluetoothConnection() {
-        try { chatSocket?.close() } catch(_:Exception) {}
-        chatSocket=null
-        try { serverSocket?.close() } catch(_:Exception) {}
-        serverSocket=null
         stopConnectionKeepAliveService()
+        connectedPeerId=null
     }
 
     private fun showDevice() {
