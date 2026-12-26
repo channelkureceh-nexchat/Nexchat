@@ -245,8 +245,10 @@ class MainActivity : Activity() {
                                 val address=it.address ?: return
                                 if(found.add(address)) {
                                     val name=try { it.name ?: "Perangkat tanpa nama" } catch (_:SecurityException) { "Perangkat Bluetooth" }
-                                    list?.addView(label("$name\n$address",14f,Color.WHITE).apply {
+                                    val foundDevice=it
+                                    list?.addView(label("$name\n$address\nKetuk untuk terhubung",14f,Color.WHITE).apply {
                                         setPadding(dp(12),dp(12),dp(12),dp(12)); setBackgroundColor(panel)
+                                        setOnClickListener { connectBluetoothDevice(foundDevice) }
                                     },0)
                                 }
                             }
